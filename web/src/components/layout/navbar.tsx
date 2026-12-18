@@ -1,11 +1,29 @@
-
 "use client";
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { Menu, X } from "lucide-react";
+import {
+  ChevronDown,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  UserRound,
+  X,
+} from "lucide-react";
+import { authClient, useSession } from "@/lib/auth-client";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import NavbarSkeleton from "./NavbarSkeleton";
+import NavbarDropdown from "./NavbarDropdown";
 
 const navigationLinks = [
   { label: "Home", href: "/" },
@@ -21,13 +39,24 @@ const accountLinks = [
 
 export function Navbar() {
   const pathname = usePathname();
+  const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const { data, isPending } = useSession();
+  const user = data?.user;
 
-  // Close mobile menu when route changes
-  useEffect(() => {
-    setMenuOpen(false);
-  }, [pathname]);
+  const userInitials =
+    user?.name
+      ?.split(" ")
+      .map((namePart) => namePart[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "U";
+
+  async function handleSignOut() {
+    await authClient.signOut();
+    router.replace("/login");
+  }
 
   // Close mobile menu with Escape key
   useEffect(() => {
@@ -48,7 +77,9 @@ export function Navbar() {
   }, [menuOpen]);
 
   const isCurrentPage = (href: string) => pathname === href;
-
+  if (isPending) {
+    return <NavbarSkeleton />;
+  }
   return (
     <header className="sticky top-0 z-50 w-full bg-background shadow-[0_2px_12px_rgba(32,40,36,0.07)]">
       <nav
@@ -91,39 +122,46 @@ export function Navbar() {
           </div>
 
           {/* Account Actions */}
-          <div className="ml-10 flex items-center gap-3 xl:ml-14">
-            <Link
-              href="/login"
-              className="inline-flex h-10 items-center justify-center rounded-full border border-primary px-6 text-sm font-semibold text-primary transition-colors duration-200 hover:bg-primary hover:text-primary-foreground"
-            >
-              Login
-            </Link>
+          {user ? (
+            <NavbarDropdown user={user} />
+          ) : (
+            <div className="ml-10 flex items-center gap-3 xl:ml-14">
+              <Link
+                href="/login"
+                className="inline-flex h-10 items-center justify-center rounded-full border border-primary px-6 text-sm font-semibold text-primary transition-colors duration-200 hover:bg-primary hover:text-primary-foreground"
+              >
+                Login
+              </Link>
 
-            <Link
-              href="/register"
-              className="inline-flex h-10 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground transition-colors duration-200 hover:bg-secondary"
-            >
-              Register
-            </Link>
-          </div>
+              <Link
+                href="/register"
+                className="inline-flex h-10 items-center justify-center rounded-full bg-primary px-6 text-sm font-semibold text-primary-foreground transition-colors duration-200 hover:bg-secondary"
+              >
+                Register
+              </Link>
+            </div>
+          )}
         </div>
 
         {/* Mobile Menu Button */}
-        <button
-          ref={menuButtonRef}
-          type="button"
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
-          aria-expanded={menuOpen}
-          aria-controls="mobile-navigation"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="inline-flex size-10 items-center justify-center rounded-lg text-primary transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary lg:hidden"
-        >
-          {menuOpen ? (
-            <X size={24} aria-hidden="true" />
-          ) : (
-            <Menu size={24} aria-hidden="true" />
-          )}
-        </button>
+        <div className="flex items-center gap-2 lg:hidden ">
+          <div>{user ? <NavbarDropdown user={user} /> : ""}</div>
+          <button
+            ref={menuButtonRef}
+            type="button"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-navigation"
+            onClick={() => setMenuOpen((open) => !open)}
+            className="inline-flex size-10 items-center justify-center rounded-lg text-primary transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary lg:hidden"
+          >
+            {menuOpen ? (
+              <X size={24} aria-hidden="true" />
+            ) : (
+              <Menu size={24} aria-hidden="true" />
+            )}
+          </button>
+        </div>
       </nav>
 
       {/* Mobile Navigation */}
@@ -149,21 +187,25 @@ export function Navbar() {
             ))}
           </div>
 
-          <div className="mt-4 flex flex-col gap-3 border-t border-border pt-4">
-            {accountLinks.map(({ label, href }, index) => (
-              <Link
-                key={href}
-                href={href}
-                className={`flex h-11 items-center justify-center rounded-full text-sm font-semibold transition-colors ${
-                  index === 0
-                    ? "border border-primary text-primary hover:bg-primary hover:text-primary-foreground"
-                    : "bg-primary text-primary-foreground hover:bg-secondary"
-                }`}
-              >
-                {label}
-              </Link>
-            ))}
-          </div>
+          {user ? (
+            ""
+          ) : (
+            <div className="mt-4 flex flex-col gap-3 border-t border-border pt-4">
+              {accountLinks.map(({ label, href }, index) => (
+                <Link
+                  key={href}
+                  href={href}
+                  className={`flex h-11 items-center justify-center rounded-full text-sm font-semibold transition-colors ${
+                    index === 0
+                      ? "border border-primary text-primary hover:bg-primary hover:text-primary-foreground"
+                      : "bg-primary text-primary-foreground hover:bg-secondary"
+                  }`}
+                >
+                  {label}
+                </Link>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </header>
