@@ -12,6 +12,7 @@ import {
   type RegistrationFormValues,
 } from "@/components/features/auth/registration/registration-schema";
 import { Button } from "@/components/ui/button";
+import { authClient } from "@/lib/auth-client";
 
 type TextFieldName =
   | "fullName"
@@ -75,17 +76,35 @@ export function RegistrationForm() {
   });
 
 
-  function onValidSubmit(data: RegistrationFormValues) {
-    const {fullName,email,password,acceptedTerms} = data;
-    toast(
-      "Registration is not enabled yet. Your information has not been submitted.",
-      {
-        icon: "ℹ️",
-        duration: 4500,
-      },
-    );
-  }
+  async function onValidSubmit(data: RegistrationFormValues) {
+    try {
+      const { error } = await authClient.signUp.email({
+        name: data.fullName,
+        email: data.email,
+        password: data.password,
+        phoneNumber: data.phoneNumber,
+        acceptedTerms: data.acceptedTerms,
+      });
 
+      if (error) {
+        const duplicateEmail =
+          error.code === "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL" ||
+          (error.message ?? "").toLowerCase().includes("already exists");
+
+        toast.error(
+          duplicateEmail
+            ? "An account with this email already exists."
+            : error.message || "We couldn't create your account. Please try again.",
+        );
+        return;
+      }
+
+      // The requirements specify a success result but no post-registration route.
+      toast.success("Your Customer account has been created.");
+    } catch {
+      toast.error("Unable to reach the registration service. Please try again.");
+    }
+  }
   function handleGoogleClick() {
     // TODO: Add the approved Better Auth Google sign-in flow here.
     toast("Google sign-up is not enabled yet.", { icon: "ℹ️" });

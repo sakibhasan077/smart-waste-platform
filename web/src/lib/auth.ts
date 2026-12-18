@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { MongoClient } from "mongodb";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { z } from "zod";
 
 const client = new MongoClient(process.env.MONGODB_URI as string);
 const db = client.db("eco-cycle");
@@ -30,6 +31,11 @@ export const auth = betterAuth({
         type: "boolean",
         required: true,
         input: true,
+        validator: {
+          input: z.literal(true, {
+            error: "You must accept the Terms & Conditions.",
+          }),
+        },
       },
     },
   },
