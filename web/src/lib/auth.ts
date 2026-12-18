@@ -17,7 +17,7 @@ export const auth = betterAuth({
     additionalFields: {
       phoneNumber: {
         type: "string",
-        required: true,
+        required: false,
         input: true,
       },
       role: {
@@ -29,7 +29,7 @@ export const auth = betterAuth({
 
       acceptedTerms: {
         type: "boolean",
-        required: true,
+        required: false,
         input: true,
         validator: {
           input: z.literal(true, {

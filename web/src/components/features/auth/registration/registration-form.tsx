@@ -1,7 +1,15 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, LockKeyhole, Mail, Phone, UserRound } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  LockKeyhole,
+  Mail,
+  Phone,
+  UserRound,
+} from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
@@ -13,6 +21,7 @@ import {
 } from "@/components/features/auth/registration/registration-schema";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { useRouter } from "next/navigation";
 
 type TextFieldName =
   | "fullName"
@@ -55,6 +64,8 @@ const inputFields: {
 ];
 
 export function RegistrationForm() {
+  const router = useRouter();
+  const [isGoogleLoading, setIsGoogleLoading] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [confirmPasswordVisible, setConfirmPasswordVisible] = useState(false);
   const {
@@ -75,7 +86,6 @@ export function RegistrationForm() {
     },
   });
 
-
   async function onValidSubmit(data: RegistrationFormValues) {
     try {
       const { error } = await authClient.signUp.email({
@@ -94,20 +104,51 @@ export function RegistrationForm() {
         toast.error(
           duplicateEmail
             ? "An account with this email already exists."
-            : error.message || "We couldn't create your account. Please try again.",
+            : error.message ||
+                "We couldn't create your account. Please try again.",
         );
         return;
       }
 
       // The requirements specify a success result but no post-registration route.
       toast.success("Your Customer account has been created.");
+      router.push("/login");
     } catch {
-      toast.error("Unable to reach the registration service. Please try again.");
+      toast.error(
+        "Unable to reach the registration service. Please try again.",
+      );
     }
   }
-  function handleGoogleClick() {
-    // TODO: Add the approved Better Auth Google sign-in flow here.
-    toast("Google sign-up is not enabled yet.", { icon: "ℹ️" });
+
+  async function handleGoogleClick() {
+    if (isGoogleLoading) return;
+
+    setIsGoogleLoading(true);
+
+    try {
+      toast.loading("Connecting to Google...", {
+        id: "google-signup",
+      });
+
+      const { error } = await authClient.signIn.social({
+        provider: "google",
+        errorCallbackURL: "/register",
+      });
+
+      if (error) {
+        toast.error(
+          error.message || "Unable to connect with Google. Please try again.",
+          { id: "google-signup" },
+        );
+        setIsGoogleLoading(false);
+      }
+      router.push("/")
+    } catch {
+      toast.error("Unable to connect with Google. Please try again.", {
+        id: "google-signup",
+      });
+      setIsGoogleLoading(false);
+    }
   }
 
   return (
@@ -290,15 +331,29 @@ export function RegistrationForm() {
             type="button"
             variant="outline"
             onClick={handleGoogleClick}
+            disabled={isGoogleLoading}
+            aria-busy={isGoogleLoading}
             className="h-12 w-full rounded-xl border-border bg-card text-sm font-semibold text-foreground hover:bg-background"
           >
-            <span
-              aria-hidden="true"
-              className="mr-2 font-bold text-base text-[#4285F4]"
-            >
-              G
-            </span>
-            Continue with Google
+            {isGoogleLoading ? (
+              <>
+                <LoaderCircle
+                  aria-hidden="true"
+                  className="mr-2 size-4 animate-spin"
+                />
+                Connecting...
+              </>
+            ) : (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="mr-2 font-bold text-base text-[#4285F4]"
+                >
+                  G
+                </span>
+                Continue with Google
+              </>
+            )}
           </Button>
 
           <p className="mt-6 text-center text-sm text-muted-foreground">
