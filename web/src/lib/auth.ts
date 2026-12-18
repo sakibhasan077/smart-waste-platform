@@ -12,6 +12,27 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
   },
+  user: {
+    additionalFields: {
+      phoneNumber: {
+        type: "string",
+        required: true,
+        input: true,
+      },
+      role: {
+        type: "string",
+        required: false,
+        defaultValue: "customer",
+        input: false,
+      },
+
+      acceptedTerms: {
+        type: "boolean",
+        required: true,
+        input: true,
+      },
+    },
+  },
   socialProviders: {
     google: {
       clientId: process.env.GOOGLE_CLIENT_ID as string,
