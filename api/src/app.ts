@@ -1,7 +1,7 @@
 import express from "express";
 import cors from "cors";
 import router from "./routes/index.js";
-import globalErrorHandler from "./middlewares/globalErrorHandler.js";
+import globalErrorHandler from "./middleware/globalErrorHandler.js";
 
 const app = express();
 app.use(cors());
