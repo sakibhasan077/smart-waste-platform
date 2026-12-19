@@ -89,13 +89,13 @@ export default function UnauthorizedPage() {
             <House aria-hidden="true" className="size-4 fill-current" />
             Go to Homepage
           </Link>
-          {/* <Link
+          <Link
             href="/login"
             className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-[#29965D] bg-white px-6 text-sm font-semibold text-[#202824] transition-colors hover:bg-[#F0F8F2] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
           >
             <ArrowRightToLine aria-hidden="true" className="size-4" />
             Login
-          </Link> */}
+          </Link>
         </div>
 
         <div className="mt-8 flex w-full max-w-md flex-col items-center border-t border-[#E7ECE8] pt-5 text-[#758078]">
