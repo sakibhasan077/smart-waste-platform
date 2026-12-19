@@ -6,7 +6,7 @@ function UnauthorizedIllustration() {
     <svg
       aria-hidden="true"
       viewBox="0 0 300 190"
-      className="mx-auto h-auto w-full max-w-[300px]"
+      className="mx-auto h-auto w-full max-w-75"
       fill="none"
     >
       <ellipse cx="150" cy="158" rx="105" ry="13" fill="#E8F6EC" />
