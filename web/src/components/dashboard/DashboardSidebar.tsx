@@ -1,7 +1,9 @@
 "use client";
 
 import { Dialog } from "@base-ui/react/dialog";
+import Image from "next/image";
 import { Recycle, X } from "lucide-react";
+import Link from "next/link";
 import {
   dashboardRoleLabels,
   type DashboardRole,
@@ -18,23 +20,31 @@ interface DashboardSidebarProps {
 function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div
-      className={`flex h-[76px] items-center gap-3 border-b border-white/10 px-5 ${
-        compact ? "justify-center px-0" : ""
+      className={`flex h-19 items-center justify-center border-b border-white/10 ${
+        compact ? "" : "px-4"
       }`}
     >
-      <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
-        <Recycle aria-hidden="true" className="size-[21px]" strokeWidth={2} />
-      </span>
-      {!compact ? (
-        <div className="min-w-0">
-          <p className="font-heading text-[17px] font-bold leading-5 tracking-tight text-white">
-            EcoCycle
-          </p>
-          <p className="mt-1 text-[10px] font-medium uppercase tracking-[0.16em] text-white/55">
-            Smarter circular living
-          </p>
-        </div>
-      ) : null}
+      <Link
+        href="/"
+        aria-label="EcoCycle home"
+        className={`relative flex items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-primary ${
+          compact ? "h-full w-full" : "h-[68px] w-full max-w-[240px]"
+        }`}
+      >
+        {compact ? (
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-accent text-primary">
+            <Recycle aria-hidden="true" className="size-5.25" strokeWidth={2} />
+          </span>
+        ) : (
+          <Image
+            src="/images/dashboard-logo.png"
+            alt="EcoCycle Waste Management"
+            fill
+            sizes="200px"
+            className="object-cover object-center"
+          />
+        )}
+      </Link>
     </div>
   );
 }
@@ -83,7 +93,7 @@ export function DashboardSidebar({
       <aside
         aria-label="Dashboard sidebar"
         className={`fixed inset-y-0 left-0 z-30 hidden flex-col bg-primary text-white transition-[width] duration-200 md:flex ${
-          collapsed ? "w-[5.25rem]" : "w-[17rem]"
+          collapsed ? "w-21" : "w-68"
         }`}
       >
         <SidebarContent role={role} collapsed={collapsed} />

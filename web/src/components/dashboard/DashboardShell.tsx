@@ -44,7 +44,7 @@ export function DashboardShell({
       />
       <div
         className={`min-h-screen min-w-0 transition-[padding] duration-200 ${
-          sidebarCollapsed ? "md:pl-[5.25rem]" : "md:pl-[17rem]"
+          sidebarCollapsed ? "md:pl-21" : "md:pl-68"
         }`}
       >
         <DashboardTopbar
