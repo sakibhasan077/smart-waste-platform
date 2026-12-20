@@ -13,8 +13,8 @@ import { authClient } from "@/lib/auth-client";
 import { loginSchema, type LoginFormValues } from "./login-schema";
 
 const roleDestinations: Record<string, string> = {
-  admin: "/admin",
-  operator: "/operator",
+  admin: "/admin/dashboard",
+  operator: "/operator/dashboard",
   customer: "/dashboard",
 };
 
