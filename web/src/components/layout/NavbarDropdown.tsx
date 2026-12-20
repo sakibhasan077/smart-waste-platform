@@ -124,7 +124,7 @@ export default function NavbarDropdown({ user }: NavbarDropdownProps) {
 
           <DropdownMenuItem
             onClick={handleSignOut}
-            className="mx-2 h-10 rounded-md px-3 py-2 text-[13px] font-medium text-foreground focus:bg-muted cursor-pointer"
+            className="mx-2 h-10 rounded-md px-3 py-2 text-[13px] font-medium text-destructive focus:bg-muted cursor-pointer"
           >
             <LogOut size={17} strokeWidth={1.8} aria-hidden="true" />
             <span>Log out</span>

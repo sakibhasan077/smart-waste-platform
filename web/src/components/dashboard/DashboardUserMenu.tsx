@@ -2,7 +2,7 @@
 
 import {
   ChevronDown,
-  LayoutDashboard,
+  House,
   LogOut,
   UserRound,
 } from "lucide-react";
@@ -21,7 +21,6 @@ import {
 import { authClient } from "@/lib/auth-client";
 import type { DashboardUser } from "@/lib/core/dashboard-session";
 import {
-  dashboardHomeByRole,
   dashboardRoleLabels,
   type DashboardRole,
 } from "./dashboard-navigation";
@@ -130,11 +129,11 @@ export function DashboardUserMenu({ user, role }: DashboardUserMenuProps) {
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={() => router.push(dashboardHomeByRole[role])}
+          onClick={() => router.push("/")}
           className="h-10 cursor-pointer rounded-lg px-2.5 text-[13px]"
         >
-          <LayoutDashboard aria-hidden="true" className="size-4" />
-          <span>Dashboard</span>
+          <House aria-hidden="true" className="size-4" />
+          <span>Home</span>
         </DropdownMenuItem>
         {profileHref ? (
           <DropdownMenuItem
