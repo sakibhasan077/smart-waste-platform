@@ -17,11 +17,16 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useRouter } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
+import {
+  dashboardHomeByRole,
+  isDashboardRole,
+} from "@/components/dashboard/dashboard-navigation";
 
 interface User {
   name?: string | null;
   email: string;
   image?: string | null;
+  role?: string | null;
 }
 
 interface NavbarDropdownProps {
@@ -30,6 +35,9 @@ interface NavbarDropdownProps {
 
 export default function NavbarDropdown({ user }: NavbarDropdownProps) {
   const router = useRouter();
+  const dashboardHref = isDashboardRole(user.role)
+    ? dashboardHomeByRole[user.role]
+    : null;
 
   const userInitials =
     user?.name
@@ -96,13 +104,15 @@ export default function NavbarDropdown({ user }: NavbarDropdownProps) {
         </DropdownMenuGroup>
 
         <div className="border-t border-[#edf0ec] py-2">
-          <DropdownMenuItem
-            onClick={() => router.push("/dashboard")}
-            className="mx-2 h-10 rounded-md px-3 py-2 text-[13px] font-medium text-foreground focus:bg-muted cursor-pointer"
-          >
-            <LayoutDashboard size={17} strokeWidth={1.8} aria-hidden="true" />
-            <span>Dashboard</span>
-          </DropdownMenuItem>
+          {dashboardHref ? (
+            <DropdownMenuItem
+              onClick={() => router.push(dashboardHref)}
+              className="mx-2 h-10 rounded-md px-3 py-2 text-[13px] font-medium text-foreground focus:bg-muted cursor-pointer"
+            >
+              <LayoutDashboard size={17} strokeWidth={1.8} aria-hidden="true" />
+              <span>Dashboard</span>
+            </DropdownMenuItem>
+          ) : null}
 
           <DropdownMenuItem
             onClick={() => router.push("/profile")}

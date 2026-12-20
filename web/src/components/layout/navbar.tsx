@@ -5,23 +5,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
-  ChevronDown,
-  LayoutDashboard,
-  LogOut,
   Menu,
-  UserRound,
   X,
 } from "lucide-react";
 import { authClient, useSession } from "@/lib/auth-client";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import NavbarSkeleton from "./NavbarSkeleton";
 import NavbarDropdown from "./NavbarDropdown";
 
@@ -45,18 +32,6 @@ export function Navbar() {
   const { data, isPending } = useSession();
   const user = data?.user;
 
-  const userInitials =
-    user?.name
-      ?.split(" ")
-      .map((namePart) => namePart[0])
-      .join("")
-      .slice(0, 2)
-      .toUpperCase() || "U";
-
-  async function handleSignOut() {
-    await authClient.signOut();
-    router.replace("/login");
-  }
 
   // Close mobile menu with Escape key
   useEffect(() => {
