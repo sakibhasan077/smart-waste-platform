@@ -93,6 +93,7 @@ export function LoginForm() {
 
       const { data, error } = await authClient.signIn.social({
         provider: "google",
+        callbackURL: "/auth/callback",
         errorCallbackURL: "/login",
       });
 

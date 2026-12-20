@@ -130,8 +130,9 @@ export function RegistrationForm() {
         id: "google-signup",
       });
 
-      const { error } = await authClient.signIn.social({
+      const { data, error } = await authClient.signIn.social({
         provider: "google",
+        callbackURL: "/auth/callback",
         errorCallbackURL: "/register",
       });
 
@@ -141,8 +142,18 @@ export function RegistrationForm() {
           { id: "google-signup" },
         );
         setIsGoogleLoading(false);
+        return;
       }
-      router.push("/")
+
+      if (data?.url) {
+        window.location.assign(data.url);
+        return;
+      }
+
+      toast.error("Unable to connect with Google. Please try again.", {
+        id: "google-signup",
+      });
+      setIsGoogleLoading(false);
     } catch {
       toast.error("Unable to connect with Google. Please try again.", {
         id: "google-signup",
