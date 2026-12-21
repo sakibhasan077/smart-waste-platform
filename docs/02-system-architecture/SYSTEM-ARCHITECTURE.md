@@ -9,7 +9,7 @@ This document defines logical components and their responsibilities only. It doe
 
 ## 1. Architecture Overview and Objectives
 
-The proposed system has a browser-based Next.js application, a separately responsible Express.js application backend, MongoDB persistence accessed through Mongoose, Better Auth authentication with compatible JWT issuance, and external payment, image, and AI services. The Express backend is the trusted boundary for business operations, role and ownership enforcement, transaction verification, and integrations requiring server credentials.
+The proposed system has a browser-based Next.js application, a separately responsible Express.js application backend, MongoDB persistence accessed through Mongoose, Better Auth live-session authentication, and external payment, image, and AI services. The Express backend is the trusted boundary for business operations, role and ownership enforcement, transaction verification, and integrations requiring server credentials.
 
 Objectives:
 
@@ -23,7 +23,7 @@ Objectives:
 
 **Proposed style: modular monolith backend with a separately deployable web frontend and explicit integration adapters.** The Express application is one deployable backend, organized into cohesive business modules (identity/access, requests/collection, payment, recycling, administration, dashboards/reporting, notifications, and assistant). These are logical boundaries, not a prescribed code or API structure. MongoDB remains the shared persistence service.
 
-This is a practical fit for the assignment's bounded feature set and deadline: it avoids the operational and data-consistency overhead of microservices while retaining clear responsibilities and seams for the external providers. Next.js is a separate presentation application as requested; Better Auth may be deployed as part of the authentication boundary, but its exact placement and runtime arrangement require a compatibility decision (**TBD**).
+This is a practical fit for the assignment's bounded feature set and deadline: it avoids the operational and data-consistency overhead of microservices while retaining clear responsibilities and seams for the external providers. Next.js owns Better Auth endpoints; Express creates an API-side Better Auth instance for live session verification against the shared MongoDB auth database.
 
 This is an architecture recommendation, not a requirement stated by the assignment. No evidence currently establishes a need for microservices, event streaming, or real-time transport; none is assumed.
 
@@ -36,7 +36,7 @@ flowchart LR
     Operator[Operator]
     Admin[Admin]
     Web[Next.js Web Application\nTypeScript · Tailwind CSS · shadcn/ui]
-    Auth[Better Auth\nJWT integration]
+    Auth[Better Auth\nNext.js auth endpoints]
     API[Express.js Backend\nBusiness rules and authorization]
     DB[(MongoDB\nMongoose access)]
     Pay[One Payment Gateway\nSSLCommerz OR Stripe — TBD]
@@ -48,8 +48,8 @@ flowchart LR
     Operator --> Web
     Admin --> Web
     Web <--> Auth
-    Web -->|Bearer JWT over HTTPS| API
-    API -->|verify JWT / resolve identity| Auth
+    Web -->|Bearer session token over HTTPS| API
+    API -->|live session lookup via Better Auth adapter| DB
     API <--> DB
     API -->|create session and verify server-side| Pay
     Web -->|redirect / return result| Pay
@@ -64,9 +64,9 @@ HTTPS is the proposed transport boundary for deployed environments. Hosting topo
 | Component | Responsibilities | Boundary / open point |
 |---|---|---|
 | **Next.js Frontend** | Public pages and role-specific dashboards; forms and list views; display request/payment/recycling state; initiate payment redirect; present chatbot, loading, success, and error feedback. Use TypeScript, Tailwind CSS, and shadcn/ui as the task's proposed stack. | Treat all browser input and return-page claims as untrusted. Do not calculate authoritative final fees or declare a payment successful. User-provided visual preferences remain preferences, not architecture constraints. |
-| **Express.js Backend** | Trusted application boundary; JWT verification and role/resource authorization; validate and execute collection, administration, fee, payment, recycling, dashboard, notification, and chatbot operations; connect to MongoDB and external services. | Must enforce protected-operation checks on every request. Module boundaries are logical, not API specifications. |
+| **Express.js Backend** | Trusted application boundary; live Better Auth session verification and role/resource authorization; validate and execute collection, administration, fee, payment, recycling, dashboard, notification, and chatbot operations; connect to MongoDB and external services. | Must enforce protected-operation checks on every request. Module boundaries are logical, not API specifications. |
 | **MongoDB Database** | Persist user information, managed categories and service areas, requests and saved prices, collection/recycling records, payment transactions, and user-associated notifications as required by the assignment. | Exact data structures, indexes, retention, backup, and consistency mechanisms are outside scope/TBD. Mongoose is the proposed access layer. |
-| **Better Auth** | Registration/login, supported Google login, session/authentication, and compatible JWT integration. The frontend sends the token as `Authorization: Bearer <token>`; Express verifies it before protected processing. | Exactly three registered roles; public registration creates Customers only; Admin creates Operators. JWT issuer/audience/signature/expiry/rotation/revocation configuration, token delivery/storage, and Better Auth–Express compatibility setup are **TBD**. |
+| **Better Auth** | Registration/login, supported Google login, and MongoDB-backed sessions. Next.js owns auth endpoints; Express uses a compatible API-side instance and Bearer plugin to resolve the forwarded session token with `auth.api.getSession()`. | Exactly three registered roles; public registration creates Customers only; Admin creates Operators. Keep the shared secret and auth database settings aligned across server runtimes; never expose tokens or secrets to the browser unnecessarily. |
 | **Payment Gateway** | Process Customer payment and provide server-verifiable transaction result. Exactly one gateway is to be integrated: SSLCommerz or Stripe. | Selection is **TBD**. Express creates the session and performs server-side verification; frontend return/success pages are not authoritative. Gateway credentials, callback/return arrangement, currency, cancellation mapping, and timeout reconciliation are **TBD**. |
 | **Cloudinary** | Proposed image-hosting integration for category, profile, waste, and optional collection-proof images, consistent with the assignment's suggested service and task stack. | Provider confirmation and upload flow (backend-mediated, signed client upload, or other) are **TBD**. Validate file type/size as required; allowed formats and limits remain TBD. |
 | **Gemini AI** | Proposed AI service for general waste-management and recycling assistance; Express configures/calls the AI API as the assignment requires. | Assignment permits Gemini or another suitable service; provider selection and prompt/context behavior are **TBD**. Keep credentials server-side. The assistant must not fabricate collection records, payment information, or platform statistics. |
@@ -74,7 +74,7 @@ HTTPS is the proposed transport boundary for deployed environments. Hosting topo
 ## 5. Component Interaction and Communication Flow
 
 1. A user loads public or protected pages from Next.js. The frontend obtains active category/service-area data and other view data through the Express application boundary; public category content is sourced from managed data, not hardcoded.
-2. For authenticated actions, the frontend includes the Better Auth-compatible bearer JWT. Express verifies it, determines the actor, enforces role and record ownership/assignment, validates inputs, and then runs the relevant business operation.
+2. For authenticated actions, the Next.js server forwards the current Better Auth session token as a Bearer credential. Express validates the session through Better Auth, determines the actor, enforces role and record ownership/assignment, validates inputs, and then runs the relevant business operation.
 3. Express reads and writes platform records in MongoDB through Mongoose. Backend calculations and state changes are authoritative; the client receives results for display.
 4. For external integrations, Express calls the selected provider using server-held credentials or a provider-approved secure mechanism. Secrets are not placed in browser code.
 5. The frontend reports loading, success, failure, or payment result. It does not elevate a client response into a trusted business state.
@@ -93,17 +93,17 @@ sequenceDiagram
     User->>UI: Register or log in
     UI->>Auth: Submit credentials / Google login
     Auth->>DB: Persist or resolve user information
-    Auth-->>UI: Authenticated session and compatible JWT
-    UI->>API: Protected action + Authorization: Bearer token
-    API->>Auth: Verify token according to configured integration
-    Auth-->>API: Verified identity/claims (or reject)
+    Auth-->>UI: Authenticated session
+    UI->>API: Protected action + Authorization: Bearer session token
+    API->>DB: Better Auth adapter resolves live session
+    DB-->>API: Current session and user or no match
     API->>API: Enforce role and ownership/assignment rules
     API->>DB: Execute authorized operation
     DB-->>API: Result
     API-->>UI: Operation result
 ```
 
-The assignment requires Better Auth, MongoDB user information, a compatible JWT integration, bearer-token forwarding, and Express-side verification (NFR-001–NFR-004; FR-013–FR-018; BR-001–BR-009). Better Auth's token verification support/adapter arrangement must be checked before implementation (**TBD**). If verification fails, the protected operation is rejected; frontend route protection is supplementary and cannot replace backend authorization.
+The selected integration uses Better Auth's official Bearer plugin and live `auth.api.getSession()` verification. Express bypasses cookie caching for authoritative checks and rejects missing, malformed, invalid, expired, or revoked sessions. Frontend route protection is supplementary and cannot replace backend authorization.
 
 Role and scope constraints:
 
@@ -186,7 +186,7 @@ The assignment explicitly places AI API configuration on Express. Provider crede
 
 | Integration | Proposed interaction | Decision status |
 |---|---|---|
-| Better Auth | Authentication and compatible JWT; Express verifies bearer tokens for protected backend operations. | Required by assignment; exact JWT-compatible configuration and component placement TBD. |
+| Better Auth | Next.js owns auth endpoints; Express verifies forwarded Bearer session tokens through an API-side Better Auth instance and shared MongoDB auth store. | Accepted in ADR-005; no Better Auth handler is mounted in Express. |
 | Payment gateway | Express creates sessions and verifies transaction results server-side; browser redirects Customer to provider. | Exactly one of SSLCommerz or Stripe; provider TBD. |
 | Cloudinary | Image hosting for supported platform images, with validation and progress feedback. | Suggested by assignment and requested stack; provider/upload mechanism TBD. |
 | Gemini AI | Express-to-AI-service integration for chatbot responses. | Gemini or another suitable provider permitted; final selection TBD. |
@@ -208,7 +208,7 @@ Provider credentials, environments, quotas, retry policy, data residency, webhoo
 
 | Risk | Required/proposed control | Open decision |
 |---|---|---|
-| Invalid, expired, or incorrectly trusted JWT | Express verification before protected requests; reject invalid credentials; role and ownership checks on each operation. | Issuer/audience/signing/expiry/rotation/revocation policy and Better Auth compatibility TBD. |
+| Missing, invalid, expired, or revoked session token | Express calls Better Auth `getSession` against the shared session store, disables cookie cache for the lookup, and rejects unauthenticated requests; role and ownership checks apply on each operation. | Keep auth URL, secret, and database configuration aligned across runtimes. |
 | Cross-customer or cross-operator data exposure | Enforce resource ownership and assignment scope on backend reads and writes, not just UI routing. | Audit/logging approach TBD. |
 | Forged payment success, duplicate callback, or replay | Server-side gateway verification; idempotent handling; do not accept frontend success as proof; prevent multiple successful payments per request. | Provider-specific callbacks, timeout reconciliation, and duplicate-detection mechanism TBD. |
 | Incorrect fee or lifecycle transition | Backend uses actual weights and saved category prices; preserve exact assignment formula and allowed statuses. | Fee confirmation event, rounding/currency and lifecycle ambiguities remain unresolved. |
@@ -220,7 +220,7 @@ Security requirements are traceable to NFR-001–NFR-005, NFR-008, NFR-010, NFR-
 
 ## 12. Deployment Architecture Overview
 
-The logical deployment comprises a browser, a hosted Next.js frontend, an Express.js backend, MongoDB, Better Auth, and the selected external providers. The frontend and backend are distinct runtime responsibilities; MongoDB and external services are not exposed directly to end users. Better Auth may be colocated with an application runtime or hosted separately depending on the compatible JWT integration; final arrangement is **TBD**.
+The logical deployment comprises a browser, a hosted Next.js frontend, an Express.js backend, MongoDB, Better Auth, and the selected external providers. The frontend and backend are distinct runtime responsibilities; MongoDB and external services are not exposed directly to end users. Next.js owns Better Auth endpoints; the API-side instance uses the shared auth database and configuration only for live session verification.
 
 ```mermaid
 flowchart TB
@@ -228,7 +228,7 @@ flowchart TB
     subgraph AppHosting[Application hosting — provider TBD]
         Frontend[Next.js Frontend]
         Backend[Express.js Backend]
-        Auth[Better Auth runtime / integration — placement TBD]
+        Auth[Better Auth endpoints in Next.js]
     end
     Database[(MongoDB — managed or hosted deployment TBD)]
     Gateway[SSLCommerz or Stripe — selection TBD]
@@ -236,9 +236,8 @@ flowchart TB
     Gemini[Gemini or suitable AI service — selection TBD]
 
     Browser -->|HTTPS| Frontend
-    Frontend -->|HTTPS + bearer JWT| Backend
+    Frontend -->|HTTPS + Bearer session token| Backend
     Frontend <--> Auth
-    Backend --> Auth
     Backend --> Database
     Backend <--> Gateway
     Backend <--> Cloudinary
@@ -252,7 +251,7 @@ Hosting vendors, environment separation, network topology, scaling, secrets mana
 This design intentionally does not settle the requirement gap analysis items. At minimum, clarify before detailed design/implementation:
 
 - Payment gateway selection and callback/verification, retry, cancellation, timeout and reconciliation behavior.
-- Better Auth/JWT compatibility arrangement and token lifecycle/security policies.
+- Production secret management and shared Better Auth/MongoDB environment configuration.
 - Cloudinary confirmation and accepted file types/limits/upload mechanism.
 - Gemini versus another AI provider, plus permitted data context and retry behavior.
 - Fee confirmation actor/event, currency and rounding; cancellation authority/cutoff; recycling `PROCESSED` transition event.

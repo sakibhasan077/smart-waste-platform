@@ -18,9 +18,9 @@ This document plans endpoint boundaries only. Paths and response shapes below ar
 
 ## 2. Architecture, versioning, and access
 
-The proposed boundary is a Next.js client calling a Node.js/Express backend under `/api/v1`; MongoDB persists application records. Better Auth is required by the assignment, but its hosting/mounting and JWT integration with Express remain unresolved in ADR-005. Authentication endpoint ownership and exact routes therefore remain **TBD**: do not duplicate Better Auth endpoints with custom equivalents until that boundary is approved. Protected Express operations require `Authorization: Bearer <token>` and server-side JWT verification (FR-018). Guest access is unauthenticated only for documented public capabilities.
+The boundary is a Next.js application calling a Node.js/Express backend under `/api/v1`; MongoDB persists application records. Next.js owns Better Auth endpoints. Express uses an API-side Better Auth instance configured with the same secret, auth base URL, MongoDB auth database, role field, and official Bearer plugin. Protected Express operations require `Authorization: Bearer <session-token>` and live server-side verification with `auth.api.getSession()`; the token is an opaque Better Auth session token, not a JWT. Express does not expose Better Auth endpoints or read auth collections manually (ADR-005). Guest access is unauthenticated only for documented public capabilities.
 
-Registered roles are exactly `Admin`, `Operator`, and `Customer`; Guest is an unauthenticated actor, not a role (BR-001). Apply backend RBAC and ownership checks on every protected operation. Customers may access only their records; Operators only assigned requests; Admin may access administrative records, subject to business restrictions. Role names in endpoint tables are allowed roles, not claims that a role may bypass workflow rules.
+Registered roles are represented canonically as `admin`, `operator`, and `customer`; Guest is an unauthenticated actor, not a role (BR-001). Apply backend RBAC and ownership checks on every protected operation. Customers may access only their records; Operators only assigned requests; Admin may access administrative records, subject to business restrictions. Role names in endpoint tables are allowed roles, not claims that a role may bypass workflow rules.
 
 ## 3. Endpoint groups
 
@@ -212,7 +212,7 @@ Provider-specific signature/authentication scheme, callback URL format, amount/c
 ## 8. Security and rate-limiting considerations
 
 - HTTPS is required for API and callback transport; do not log bearer tokens, provider secrets, passwords, or payment authentication data.
-- Verify JWTs before protected backend work. Issuer, audience, expiry, key management/rotation and revocation details remain **TBD** (NFR-001; ADR-005).
+- Verify the live Better Auth session before protected backend work, bypassing any cookie cache for authoritative checks. Invalid, expired, and revoked sessions are rejected; never trust identity or role supplied in request data (NFR-001; ADR-005).
 - Enforce RBAC and ownership in the backend independently of frontend route guards.
 - Validate and constrain uploads server-side; provider/upload authorization flow and specific format/size limits are **TBD** (FR-067; NFR-016, NFR-021–NFR-023; ADR-008).
 - Protect payment session and callback flows with provider verification and idempotent duplicate handling. Do not accept payment truth or fee amounts from the client (FR-033, FR-049–FR-051; NFR-005, NFR-010).
@@ -221,7 +221,7 @@ Provider-specific signature/authentication scheme, callback URL format, amount/c
 
 ## 9. Unresolved API decisions
 
-1. Better Auth endpoint ownership/mounting, JWT claim/issuer/audience contract, token refresh/logout/revocation, and Express verification integration (ADR-005).
+1. Production deployment of the accepted Better Auth integration: HTTPS origins, secret management, and API access to the shared MongoDB auth database (ADR-005).
 2. Whether `/api/v1` is adopted, exact success/error envelope, naming/date conventions, pagination mechanism and page-size bounds.
 3. Final resource path identifiers, role-specific profile/image operations, and initial Admin setup flow.
 4. Final payment provider (exactly SSLCommerz or Stripe), provider callback contract, transaction identity/idempotency, currency/amount validation, and timeout/recovery outcomes (ADR-006).

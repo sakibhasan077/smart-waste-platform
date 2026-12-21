@@ -16,14 +16,14 @@
 | UI styling/components | Tailwind CSS is listed; shadcn/ui is one of several component choices (also DaisyUI and HeroUI). | Tailwind CSS + shadcn/ui — **Proposed**. The assignment does not mandate shadcn/ui specifically. |
 | Backend | Node.js and Express.js are listed; assignment allows TypeScript or JavaScript. | Node.js + Express.js + TypeScript — **Proposed**. |
 | Persistence/data access | MongoDB and Mongoose are listed; user/auth data and operational records are explicitly required in MongoDB. | MongoDB + Mongoose — **Required by assignment**. Details of the Better Auth MongoDB adapter coexistence are subject to ADR-005. |
-| Authentication | Better Auth, MongoDB adapter, JWT integration, RBAC; bearer token forwarded to Express and verified before protected work. | Better Auth + compatible JWT/RBAC — **Required by assignment**. Exact arrangement — **TBD** pending an end-to-end compatibility/protocol decision. |
+| Authentication | Better Auth, MongoDB adapter, Bearer session token, live Express session verification, RBAC. | Better Auth + MongoDB adapter + Bearer plugin — selected for this project; Next.js owns auth endpoints and Express verifies sessions with `auth.api.getSession()`. |
 | Payment | Exactly one of SSLCommerz or Stripe. | Provider — **TBD**; choose exactly one after client/business confirmation. |
 | AI | Gemini API or another suitable AI service; API configured on Express. | Gemini — **Proposed**, not mandated as the exclusive provider. Final provider — **TBD**. |
 | Image hosting | Cloudinary or another suitable image-hosting service. | Cloudinary — **Proposed**, provider and upload mode — **TBD**. |
 | Charts | Recharts is listed as an additional tool; dashboard charts themselves are required. | Recharts — **Proposed**; library selection is not mandatory. |
 | Form handling / validation | React Hook Form and Zod are listed as optional. Validation behavior is required, but these libraries are not. | React Hook Form + Zod — **Proposed**; retain native/server-side validation as needed regardless of client form library. |
 
-No incompatible technology is established by the assignment. The main compatibility risk is the boundary between Better Auth-issued JWTs and the Express verifier, including authentication service placement and the MongoDB adapter/data ownership arrangement. This must be tested and settled before implementation. This document does not prescribe package versions; confirm compatible, supported versions together at implementation time.
+No incompatible technology is established by the assignment. The selected authentication boundary keeps Better Auth endpoints in Next.js while Express uses a compatible API-side Better Auth instance and the same MongoDB auth store to verify Bearer session tokens. The selected package versions and configuration must remain compatible.
 
 ## 2. ADR-001 — Frontend framework and language
 
@@ -57,15 +57,16 @@ No incompatible technology is established by the assignment. The main compatibil
 - **Alternatives considered:** Other databases or data-access libraries are not consistent with the assignment's specified stack and are not proposed.
 - **Consequences and trade-offs:** Aligns with the assignment. Auth-provider collections/adapter behavior and application-owned collections must be reconciled; that boundary is addressed as an unresolved integration detail in ADR-005. No assumptions are made about transaction availability or deployment topology.
 
-## 6. ADR-005 — Better Auth and Express JWT verification boundary
+## 6. ADR-005 — Better Auth live session verification in Express
 
-- **Status:** TBD (required capabilities; integration design not yet accepted)
-- **Context:** The assignment requires Better Auth, its MongoDB adapter, JWT integration and RBAC. It requires the frontend to send `Authorization: Bearer <token>` and Express to verify tokens before protected requests. The architecture document proposes Better Auth plus a separately responsible Express backend, but also notes uncertainty about auth placement. Better Auth's current official documentation describes an Express integration, a MongoDB adapter, and a JWT plugin that exposes JWT/JWKS-verifiable tokens; these facts show a possible integration path, not proof that the project's selected versions/configuration and deployment arrangement are compatible.
-- **Decision:** Preserve the assignment-mandated capabilities. Before implementation, select and document one coherent arrangement: Better Auth hosted/mounted with the Express application or hosted through the Next.js application with a compatible JWT verifier in Express. The chosen bearer token must be verifiable by Express and must carry/resolve the identity and role information needed for authorization. Do not treat session cookies and service JWTs as interchangeable without verification.
-- **Alternatives considered:** Better Auth handler mounted in Express; Better Auth hosted with the frontend runtime and JWT/JWKS verification at Express; changing auth products (not acceptable without an assignment change).
-- **Consequences and trade-offs:** The assignment's bearer-JWT contract can be retained, but the service boundary, JWT claims/issuer/audience, JWKS/key rotation, token lifetime/revocation, role-claim refresh, and MongoDB adapter connection/ownership still need a concrete validated configuration. Misconfiguration could reject valid users or accept an unintended token. RBAC and resource ownership must still be enforced on protected backend operations.
+- **Status:** Accepted
+- **Context:** The frontend already owns Better Auth authentication endpoints and MongoDB-backed sessions. The frontend server obtains the active session token and sends it to Express as `Authorization: Bearer <token>`. Better Auth 1.7.30 provides a Bearer plugin that lets its official `auth.api.getSession()` API resolve that token as a session. The API must not create another login system or expose a second Better Auth handler.
+- **Decision:** Keep the Better Auth handler in Next.js. Configure an API-side Better Auth instance with the same `BETTER_AUTH_SECRET`, canonical auth base URL, MongoDB connection and `eco-cycle` database, the same server-managed lowercase role field, and the official `bearer()` plugin. Express uses `auth.api.getSession()` with only the validated Authorization header and `disableCookieCache: true`. Do not mount `auth.handler` or `toNodeHandler` in Express. Use the existing Better Auth session token, not a JWT, and do not manually decode it or query Better Auth collections.
+- **Authorization:** Derive the principal only from the returned Better Auth session. Accept the canonical roles `admin`, `operator`, and `customer`; reject missing or unknown roles and apply role guards on protected routes. The current Better Auth user schema has no `blocked` field, so middleware must not infer or enforce one.
+- **Alternatives considered:** JWT/JWKS verification was not selected; it would require a different token type and configuration. Mounting Better Auth endpoints in Express was not selected because Next.js remains the endpoint owner. Manual session/user collection reads are prohibited; use the supported Better Auth API.
+- **Consequences and trade-offs:** Session verification consults the shared auth database, so revocation is reflected on subsequent requests and Express depends on that database and compatible Better Auth configuration. The same secret must be provisioned securely to both server runtimes, never to the browser. Production traffic requires HTTPS, the API must not log tokens/secrets, and CORS must be restricted independently of authentication.
 
-**Compatibility note:** Better Auth official references for further validation: [Express integration](https://better-auth.com/docs/integrations/express), [MongoDB adapter](https://better-auth.com/docs/adapters/mongo), and [JWT plugin](https://better-auth.com/docs/plugins/jwt). Validate the implementation against the documentation/version actually selected; this ADR does not declare compatibility Accepted.
+**Compatibility references:** [Better Auth Express integration](https://better-auth.com/docs/integrations/express), [MongoDB adapter](https://better-auth.com/docs/adapters/mongo), [Bearer plugin](https://better-auth.com/docs/plugins/bearer), and [session management](https://better-auth.com/docs/concepts/session-management). The frontend lockfile resolves Better Auth and its Mongo adapter to `1.7.30`; the API uses the same versions.
 
 ## 7. ADR-006 — Payment gateway
 
@@ -111,7 +112,7 @@ No incompatible technology is established by the assignment. The main compatibil
 
 1. Confirm TypeScript rather than the assignment-permitted JavaScript for frontend and backend.
 2. Confirm shadcn/ui rather than DaisyUI, HeroUI, or custom Tailwind components.
-3. Approve the Better Auth deployment/mounting model, JWT issuance and verification contract, and MongoDB adapter/application data boundary (ADR-005).
+3. Keep production Better Auth URL, shared secret, and MongoDB database settings aligned with the accepted live-session integration (ADR-005).
 4. Select exactly one payment gateway and answer the associated payment questions in GAP-02.
 5. Confirm Gemini or another AI provider; clarify any model data-sharing constraints if needed.
 6. Confirm Cloudinary and the upload mode, accepted image constraints, and account availability.

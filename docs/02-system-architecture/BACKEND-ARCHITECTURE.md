@@ -30,7 +30,7 @@ backend/
 │   ├── middleware/            # Authentication, RBAC, ownership, validation, errors, request context
 │   ├── shared/                # Common types, errors, pagination, logging and utilities
 │   ├── integrations/
-│   │   ├── auth/              # Better Auth/JWT verification adapter boundary
+│   │   ├── auth/              # Better Auth live-session verification boundary
 │   │   ├── payments/          # Gateway-neutral contract and selected gateway adapter
 │   │   ├── cloudinary/        # Image hosting adapter
 │   │   └── ai/                # Gemini/selected AI provider adapter
@@ -76,7 +76,7 @@ Cross-module writes should be coordinated by the relevant use-case service (for 
 - **Controllers:** Read validated request data and authenticated principal; call one use-case service; map the result to the API response contract. Do not trust role/identity fields supplied in body or query.
 - **Services:** Enforce business rules and coordinate repositories/integrations. This is the authoritative layer for fees, allowed transitions, assignment eligibility, payment application, and recycling checks.
 - **Repositories:** Encapsulate Mongoose reads/writes and query construction. Apply ownership predicates in sensitive lookups as defense-in-depth, while authorization policy remains explicit in services/middleware.
-- **Middleware:** Establish request context; verify bearer JWT; authorize role; validate input; apply request-size/rate limits and security headers; normalize errors and log request correlation data. Middleware must not infer authorization from client-provided identifiers.
+- **Middleware:** Establish request context; verify the Bearer session through Better Auth; authorize role; validate input; apply request-size/rate limits and security headers; normalize errors and log request correlation data. Middleware must not infer authorization from client-provided identifiers.
 
 ## 6. Validation and Error Handling
 
@@ -84,19 +84,17 @@ Validate request parameters, query strings, and bodies at the HTTP boundary with
 
 Use a centralized error handler and a consistent API error shape as defined by the API architecture. Map validation, authentication, authorization/ownership, missing resource, conflict/state-transition, provider, persistence, and unexpected failures to appropriate non-sensitive responses. Do not return stack traces, secrets, raw provider credentials, or internal database details. Preserve the original cause in protected server logs with a correlation/request identifier. Exact error codes and status mapping follow the API contract; unspecified cases remain TBD.
 
-## 7. Better Auth Integration and JWT Verification
+## 7. Better Auth Live Session Verification
 
-Better Auth is the assignment-mandated authentication solution with MongoDB adapter and JWT integration. The assignment also requires the frontend to send a bearer token and Express to verify it for protected operations. The integration topology is **TBD**: Better Auth may be mounted with Express or hosted by the frontend runtime with a compatible token-verification arrangement, as outlined in ADR-005.
+Next.js owns Better Auth endpoints and session issuance. Express creates a non-endpoint Better Auth instance using the same secret, canonical auth URL, MongoDB connection/database, server-managed role field, and official Bearer plugin. The API does not mount a Better Auth HTTP handler.
 
-Regardless of topology:
+1. The Next.js server obtains the current Better Auth session token and forwards it as `Authorization: Bearer <token>` to Express. Keep this credential server-side where possible; never put it in local storage or logs.
+2. Express requires the Bearer scheme and calls `auth.api.getSession({ headers, query: { disableCookieCache: true } })`. It passes only the Authorization header so a cookie cannot substitute for the required Bearer credential.
+3. Better Auth resolves the live session and user through its MongoDB adapter. Express never decodes the token or queries Better Auth collections directly. Missing, malformed, invalid, expired, or revoked sessions fail closed.
+4. The request principal is built only from the returned session. Enforce the canonical roles `admin`, `operator`, and `customer`; reject absent or unknown roles. Role and ownership guards remain backend responsibilities.
+5. The current user configuration does not define a blocked-account field; do not assume one. Changes to the Better Auth user schema must be deliberate and shared by both instances.
 
-1. Better Auth is the authority for authentication/session issuance; Express does not create a parallel login, password store, or competing session mechanism.
-2. Express authentication middleware verifies bearer-token signature and configured issuer, audience, expiry, and relevant claims using the agreed trusted key/JWKS mechanism. It constructs a server-side principal only from verified claims or trusted user lookup.
-3. Role information must be resolved from a trusted, current source. Role claim freshness/revocation strategy is TBD; never accept a role supplied in request data.
-4. Missing, malformed, expired, or invalid credentials fail closed. Public routes are explicitly designated; all other routes require authentication.
-5. Key rotation, token lifetime/revocation, cookie versus bearer behavior, Google login flow and auth-user/application-profile ownership must be resolved before implementation.
-
-Do not treat a Better Auth session cookie as equivalent to the required bearer JWT without a validated integration decision.
+Use the exact same `BETTER_AUTH_SECRET`, auth base URL, and MongoDB database configuration in both server runtimes. Session verification uses the shared database, so revocation is observed on the next request. Do not configure JWT/JWKS verification for this integration.
 
 ## 8. RBAC and Resource Ownership
 
@@ -140,7 +138,7 @@ On callback/return, validate the callback shape, retrieve/verify the transaction
 
 ## 12. Logging, Configuration, and Environment Management
 
-Parse and validate required configuration once at startup; fail startup clearly for missing or invalid required settings rather than silently using unsafe defaults. Keep secrets (JWT/JWKS configuration where applicable, database credentials, payment credentials, Cloudinary credentials, and AI key) outside source control and never return them in API responses or logs. Separate local/development and deployment configuration; the exact secret-management facility is TBD.
+Parse and validate required configuration once at startup; fail startup clearly for missing or invalid required settings rather than silently using unsafe defaults. Keep secrets (Better Auth secret, database credentials, payment credentials, Cloudinary credentials, and AI key) outside source control and never return them in API responses or logs. Separate local/development and deployment configuration; the exact secret-management facility is TBD.
 
 Use structured operational logs for request correlation, relevant lifecycle outcomes, provider failures, and unexpected errors. Exclude passwords, bearer tokens, payment credentials, and unnecessary personal data. Define log retention, access, audit coverage, and monitoring/alerting expectations as TBD; the assignment does not set operational targets.
 
@@ -148,7 +146,7 @@ Use structured operational logs for request correlation, relevant lifecycle outc
 
 - Require TLS at the deployed service boundary; deployment termination/trust-proxy configuration is TBD.
 - Apply security headers, restrictive CORS allow-list for the deployed frontend, request/body size limits, and rate limiting on authentication, payment initiation/callback, uploads, and AI endpoints. Exact origins, thresholds, and policy are TBD rather than invented here.
-- Verify JWTs and enforce RBAC/resource ownership on every protected backend operation; fail closed on auth-provider/JWKS uncertainty.
+- Verify live Better Auth sessions and enforce RBAC/resource ownership on every protected backend operation; fail closed on auth/database verification errors.
 - Validate and normalize inputs; prevent mass assignment by allowing only explicitly supported fields per operation.
 - Use parameterized/structured Mongoose queries and avoid accepting client-supplied Mongo operators or raw aggregation stages.
 - Keep payment, AI, image, database, and auth secrets server-side; verify payment with the gateway and never trust client redirects.
@@ -157,7 +155,7 @@ Use structured operational logs for request correlation, relevant lifecycle outc
 
 ## 14. High-Level Backend Testing Strategy
 
-Testing is proposed at the following levels; no tests or implementation are created here:
+Testing follows the levels below. The Better Auth middleware contract is covered by [auth.test.ts](../../api/src/middleware/auth.test.ts); the remaining module test coverage is planned:
 
 - **Unit:** Services and policy logic for role/ownership checks, request-state transitions, saved-price fee calculation, duplicate payment handling, and recycling-weight reconciliation.
 - **Integration:** Repositories and MongoDB behavior, including atomic conditional updates, indexes/uniqueness once approved, and transaction/recovery behavior on the selected deployment topology.
@@ -168,7 +166,7 @@ Coverage thresholds, test framework, deployment test environment, and provider t
 
 ## 15. Unresolved Backend Decisions
 
-1. Better Auth hosting/mounting topology, JWT issuer/audience/claims, signing/JWKS rotation, lifetime/revocation, role freshness, and identity/profile data ownership (ADR-005).
+1. Production secret management, auth URL configuration, and shared MongoDB connectivity for live-session verification (ADR-005).
 2. Payment gateway selection (SSLCommerz or Stripe), currency/precision, callback contract, retries/timeouts, and refund/cancel semantics (ADR-006 and requirements TBDs).
 3. MongoDB deployment topology and transaction capability; atomic update, recovery, and audit approach.
 4. Precise assignment conflict policy, including concurrent assignment and Operator schedule overlap; “collection starts” boundary for reassignment/rejection/cancellation.
