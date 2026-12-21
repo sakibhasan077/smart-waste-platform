@@ -3,6 +3,7 @@ import { verifyAdmin, verifyToken } from "../middleware/auth-guards.js";
 import { imageUpload } from "../middleware/image-upload.js";
 import {
   createCategoryController,
+  getAllCategoriesController,
 } from "../modules/category/category.controller.js";
 import { createCategoryRouter } from "../modules/category/category.routes.js";
 const router = Router();
@@ -14,6 +15,7 @@ router.use(
     verifyAdmin,
     imageUpload,
     createCategory: createCategoryController,
+    getAllCategories: getAllCategoriesController,
   }),
 );
 

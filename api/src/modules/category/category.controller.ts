@@ -2,7 +2,10 @@ import type { RequestHandler } from "express";
 import AppError from "../../errors/AppError.js";
 import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
-import { createCategory } from "./category.service.js";
+import {
+  createCategory,
+  getAllCategories,
+} from "./category.service.js";
 
 export const createCategoryController: RequestHandler = catchAsync(
   async (req, res) => {
@@ -16,6 +19,18 @@ export const createCategoryController: RequestHandler = catchAsync(
       success: true,
       message: "Category created successfully",
       data: category,
+    });
+  },
+);
+
+export const getAllCategoriesController: RequestHandler = catchAsync(
+  async (_req, res) => {
+    const categories = await getAllCategories();
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Categories retrieved successfully",
+      data: categories,
     });
   },
 );

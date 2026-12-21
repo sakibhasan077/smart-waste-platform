@@ -5,12 +5,19 @@ export interface CategoryRouteDependencies {
   verifyAdmin: RequestHandler;
   imageUpload: RequestHandler;
   createCategory: RequestHandler;
+  getAllCategories: RequestHandler;
 }
 
 export const createCategoryRouter = (
   dependencies: CategoryRouteDependencies,
 ) => {
   const router = Router();
+  router.get(
+    "/",
+    dependencies.verifyToken,
+    dependencies.verifyAdmin,
+    dependencies.getAllCategories,
+  );
   router.post(
     "/",
     dependencies.verifyToken,

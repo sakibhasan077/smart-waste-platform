@@ -3,6 +3,7 @@ import test from "node:test";
 import AppError from "../../errors/AppError.js";
 import CategoryModel from "./category.model.js";
 import {
+  createGetAllCategoriesService,
   createCategoryService,
 } from "./category.service.js";
 import type { Category, CategoryDocument } from "./category.interface.js";
@@ -76,6 +77,31 @@ test("category model defaults active and requires an image and positive price", 
     pricePerKg: 0,
   });
   await assert.rejects(invalidPrice.validate());
+});
+
+test("category listing returns active and inactive categories and supports an empty result", async () => {
+  const active = new CategoryModel({
+    name: "Paper",
+    description: "Paper waste",
+    image: "https://i.ibb.co/paper.png",
+    pricePerKg: 1,
+  });
+  const inactive = new CategoryModel({
+    name: "Glass",
+    description: "Glass waste",
+    image: "https://i.ibb.co/glass.png",
+    pricePerKg: 2,
+    isActive: false,
+  });
+  const service = createGetAllCategoriesService(async () => [active, inactive]);
+  const categories = await service();
+
+  assert.equal(categories.length, 2);
+  assert.equal(categories[0].isActive, true);
+  assert.equal(categories[1].isActive, false);
+
+  const emptyService = createGetAllCategoriesService(async () => []);
+  assert.deepEqual(await emptyService(), []);
 });
 
 test("category service rejects missing fields and non-positive prices before upload", async () => {

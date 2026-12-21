@@ -57,6 +57,17 @@ test("category creation route enforces auth before image upload and controller",
     controllerCalls += 1;
     res.status(201).json({ success: true });
   };
+  const categories = [
+    { _id: "active-id", name: "Paper", isActive: true },
+    { _id: "inactive-id", name: "Glass", isActive: false },
+  ];
+  const getAllCategories: RequestHandler = (_req, res) => {
+    res.status(200).json({
+      success: true,
+      message: "Categories retrieved successfully",
+      data: categories,
+    });
+  };
   const app = express();
   app.use(
     "/api/v1/admin/categories",
@@ -65,6 +76,7 @@ test("category creation route enforces auth before image upload and controller",
       verifyAdmin: guards.verifyAdmin,
       imageUpload,
       createCategory: controller,
+      getAllCategories,
     }),
   );
   app.use(globalErrorHandler);
@@ -79,6 +91,9 @@ test("category creation route enforces auth before image upload and controller",
 
       assert.equal(response.status, 401);
       assert.equal(controllerCalls, 0);
+
+      const getResponse = await fetch(`${baseUrl}/api/v1/admin/categories`);
+      assert.equal(getResponse.status, 401);
     });
 
     await t.test("rejects Customer and Operator users before upload parsing", async () => {
@@ -89,6 +104,12 @@ test("category creation route enforces auth before image upload and controller",
         });
 
         assert.equal(response.status, 403);
+
+        const getResponse = await fetch(
+          `${baseUrl}/api/v1/admin/categories`,
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
+        assert.equal(getResponse.status, 403);
       }
       assert.equal(controllerCalls, 0);
     });
@@ -118,6 +139,19 @@ test("category creation route enforces auth before image upload and controller",
 
       assert.equal(response.status, 201);
       assert.equal(controllerCalls, 1);
+    });
+
+    await t.test("returns all categories, including inactive categories, to Admin", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories`, {
+        headers: { Authorization: "Bearer admin-token" },
+      });
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        success: true,
+        message: "Categories retrieved successfully",
+        data: categories,
+      });
     });
   } finally {
     await closeServer(server);

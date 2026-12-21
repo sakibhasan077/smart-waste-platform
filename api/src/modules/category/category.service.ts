@@ -79,3 +79,20 @@ export const createCategoryService = (
 };
 
 export const createCategory = createCategoryService();
+
+export const createGetAllCategoriesService = (
+  findAllCategories: () => Promise<CategoryDocument[]> = () =>
+    CategoryModel.find()
+      .select("_id name description image pricePerKg isActive")
+      .exec(),
+) => {
+  return async (): Promise<CategoryDocument[]> => {
+    try {
+      return await findAllCategories();
+    } catch {
+      throw new AppError(500, "Failed to retrieve categories");
+    }
+  };
+};
+
+export const getAllCategories = createGetAllCategoriesService();

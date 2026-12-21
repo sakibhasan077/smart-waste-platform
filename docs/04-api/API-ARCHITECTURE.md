@@ -55,11 +55,14 @@ Operator profile image capability is explicit (FR-036); Admin profile management
 
 | Method and path | Purpose | Allowed roles | High-level input | Success | Possible errors | Trace |
 |---|---|---|---|---|---|---|
-| `GET /api/v1/categories` | List active categories for public/customer use; Admin may list all | Guest, Customer, Admin | Optional paging; inactive inclusion only for Admin (filter details TBD) | Category summaries including available public details/price | 400; 500 | FR-004, FR-007, FR-038, UC-013, UC-009 |
+| `GET /api/v1/categories` | List active categories for public/customer use | Guest, Customer | Optional paging | Active category summaries including available public details/price | 400; 500 | FR-004, FR-007, FR-038, UC-013 |
+| `GET /api/v1/admin/categories` | List all categories, including active and inactive | Admin | None; no paging, filtering, sorting, or search | Category list; empty list when none exist | 401; 403; 500 | FR-038, UC-009 |
 | `GET /api/v1/categories/{categoryId}` | View category details | Guest, Customer, Admin | Path identifier | Category details | 404; 500 | FR-007, FR-038, UC-013, UC-009 |
 | `POST /api/v1/admin/categories` | Create category | Admin | Multipart `name`, `description`, positive `pricePerKg`, required `image`; `isActive` defaults to true | Created category | 400 validation/upload; 401/403; 413; 502/503; 500 | FR-038, FR-067, FR-068, UC-009 |
 | `PATCH /api/v1/admin/categories/{categoryId}` | Update category and activation | Admin | Editable category fields | Updated summary | 400; 401/403; 404; 500 | FR-038, UC-009 |
 | `DELETE /api/v1/admin/categories/{categoryId}` | Delete unused category only | Admin | Path identifier | Deletion result | 401/403; 404; 409 if used in collection records; 500 | FR-038, BR-013, UC-009 |
+
+Admin category listing returns all categories without filtering or pagination, including inactive records. Results omit Mongoose's internal `__v` field and return an empty array when the collection is empty.
 
 Category creation accepts `multipart/form-data`; it trims the required name and description, requires a finite positive `pricePerKg`, and sets `isActive` to true. The existing upload middleware validates JPEG, PNG, or WebP signatures and limits images to 5 MB. Express uploads the image to ImgBB and persists only the returned direct image URL. Successful responses use the standard `{ "success": true, "message": "...", "data": ... }` envelope with status 201. The ImgBB API key and provider response details are not returned. Existing request price/category history must remain intact; price snapshotting is server-controlled.
 
