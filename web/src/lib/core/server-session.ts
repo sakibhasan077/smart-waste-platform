@@ -42,6 +42,6 @@ export const protectedMutation = async (api:string, method:string, data?: unknow
 export const requiredRole = async (role:string) => {
   const session = await getServerSession();
   if(!session || session.user.role !== role){
-    redirect("/unauthorized");
+    redirect("/forbidden");
   }
 }
