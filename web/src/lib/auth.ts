@@ -1,6 +1,7 @@
 import { betterAuth } from "better-auth";
 import { MongoClient } from "mongodb";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
+import { bearer } from "better-auth/plugins";
 import { z } from "zod";
 
 const client = new MongoClient(process.env.MONGODB_URI as string);
@@ -45,4 +46,5 @@ export const auth = betterAuth({
       clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
     },
   },
+  plugins: [bearer()],
 });
