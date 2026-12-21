@@ -3,6 +3,7 @@ import test from "node:test";
 import AppError from "../../errors/AppError.js";
 import CategoryModel from "./category.model.js";
 import {
+  createGetActiveCategoriesService,
   createGetAllCategoriesService,
   createCategoryService,
 } from "./category.service.js";
@@ -101,6 +102,38 @@ test("category listing returns active and inactive categories and supports an em
   assert.equal(categories[1].isActive, false);
 
   const emptyService = createGetAllCategoriesService(async () => []);
+  assert.deepEqual(await emptyService(), []);
+});
+
+test("active category listing uses only public fields and returns an empty result", async () => {
+  const active = new CategoryModel({
+    name: "Paper",
+    description: "Paper waste",
+    image: "https://i.ibb.co/paper.png",
+    pricePerKg: 1,
+  });
+  const inactive = new CategoryModel({
+    name: "Glass",
+    description: "Glass waste",
+    image: "https://i.ibb.co/glass.png",
+    pricePerKg: 2,
+    isActive: false,
+  });
+  let receivedFilter: { isActive: true } | undefined;
+  let receivedFields = "";
+  const service = createGetActiveCategoriesService(async (filter, fields) => {
+    receivedFilter = filter;
+    receivedFields = fields;
+    return [active, inactive].filter((category) => category.isActive === filter.isActive);
+  });
+
+  const categories = await service();
+  assert.deepEqual(receivedFilter, { isActive: true });
+  assert.equal(receivedFields, "_id name description image pricePerKg");
+  assert.equal(categories.length, 1);
+  assert.equal(categories[0].isActive, true);
+
+  const emptyService = createGetActiveCategoriesService(async () => []);
   assert.deepEqual(await emptyService(), []);
 });
 

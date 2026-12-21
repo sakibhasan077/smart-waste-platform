@@ -8,6 +8,10 @@ export interface CategoryRouteDependencies {
   getAllCategories: RequestHandler;
 }
 
+export interface PublicCategoryRouteDependencies {
+  getActiveCategories: RequestHandler;
+}
+
 export const createCategoryRouter = (
   dependencies: CategoryRouteDependencies,
 ) => {
@@ -25,5 +29,13 @@ export const createCategoryRouter = (
     dependencies.imageUpload,
     dependencies.createCategory,
   );
+  return router;
+};
+
+export const createPublicCategoryRouter = (
+  dependencies: PublicCategoryRouteDependencies,
+) => {
+  const router = Router();
+  router.get("/", dependencies.getActiveCategories);
   return router;
 };

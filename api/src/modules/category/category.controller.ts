@@ -4,6 +4,7 @@ import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import {
   createCategory,
+  getActiveCategories,
   getAllCategories,
 } from "./category.service.js";
 
@@ -30,6 +31,18 @@ export const getAllCategoriesController: RequestHandler = catchAsync(
       statusCode: 200,
       success: true,
       message: "Categories retrieved successfully",
+      data: categories,
+    });
+  },
+);
+
+export const getActiveCategoriesController: RequestHandler = catchAsync(
+  async (_req, res) => {
+    const categories = await getActiveCategories();
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Active categories retrieved successfully",
       data: categories,
     });
   },

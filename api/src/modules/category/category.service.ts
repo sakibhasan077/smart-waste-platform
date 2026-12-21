@@ -51,6 +51,18 @@ const normalizeInput = (input: unknown): CategoryCreateInput => {
   return { name, description, pricePerKg };
 };
 
+const categoryListFields = "_id name description image pricePerKg";
+
+const retrieveCategories = async (
+  findCategories: () => Promise<CategoryDocument[]>,
+): Promise<CategoryDocument[]> => {
+  try {
+    return await findCategories();
+  } catch {
+    throw new AppError(500, "Failed to retrieve categories");
+  }
+};
+
 export const createCategoryService = (
   dependencies: CategoryServiceDependencies = defaultDependencies,
 ) => {
@@ -83,16 +95,28 @@ export const createCategory = createCategoryService();
 export const createGetAllCategoriesService = (
   findAllCategories: () => Promise<CategoryDocument[]> = () =>
     CategoryModel.find()
-      .select("_id name description image pricePerKg isActive")
+      .select(`${categoryListFields} isActive`)
       .exec(),
 ) => {
   return async (): Promise<CategoryDocument[]> => {
-    try {
-      return await findAllCategories();
-    } catch {
-      throw new AppError(500, "Failed to retrieve categories");
-    }
+    return retrieveCategories(findAllCategories);
   };
 };
 
 export const getAllCategories = createGetAllCategoriesService();
+
+export const createGetActiveCategoriesService = (
+  findActiveCategories: (
+    filter: { isActive: true },
+    fields: string,
+  ) => Promise<CategoryDocument[]> = (filter, fields) =>
+    CategoryModel.find(filter).select(fields).exec(),
+) => {
+  return async (): Promise<CategoryDocument[]> => {
+    return retrieveCategories(() =>
+      findActiveCategories({ isActive: true }, categoryListFields),
+    );
+  };
+};
+
+export const getActiveCategories = createGetActiveCategoriesService();

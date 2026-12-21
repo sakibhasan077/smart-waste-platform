@@ -6,7 +6,10 @@ import express, { type RequestHandler } from "express";
 import { createAuthMiddleware, type BetterAuthInstance } from "../../middleware/auth.js";
 import globalErrorHandler from "../../middleware/globalErrorHandler.js";
 import { imageUpload } from "../../middleware/image-upload.js";
-import { createCategoryRouter } from "./category.routes.js";
+import {
+  createCategoryRouter,
+  createPublicCategoryRouter,
+} from "./category.routes.js";
 
 const pngImage = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -152,6 +155,80 @@ test("category creation route enforces auth before image upload and controller",
         message: "Categories retrieved successfully",
         data: categories,
       });
+    });
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("public category list is unauthenticated and returns active results only", async (t) => {
+  const activeCategories = [
+    {
+      _id: "active-id",
+      name: "Paper",
+      description: "Paper waste",
+      image: "https://i.ibb.co/paper.png",
+      pricePerKg: 1,
+    },
+  ];
+  const app = express();
+  app.use(
+    "/api/v1/categories",
+    createPublicCategoryRouter({
+      getActiveCategories: (_req, res) => {
+        res.status(200).json({
+          success: true,
+          message: "Active categories retrieved successfully",
+          data: activeCategories,
+        });
+      },
+    }),
+  );
+  app.use(globalErrorHandler);
+
+  const server = createServer(app);
+  const baseUrl = await startServer(server);
+  try {
+    await t.test("allows an unauthenticated request and returns active categories", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/categories`);
+
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), {
+        success: true,
+        message: "Active categories retrieved successfully",
+        data: activeCategories,
+      });
+    });
+
+    await t.test("returns an empty data array when no active categories exist", async () => {
+      const emptyApp = express();
+      emptyApp.use(
+        "/api/v1/categories",
+        createPublicCategoryRouter({
+          getActiveCategories: (_req, res) => {
+            res.status(200).json({
+              success: true,
+              message: "Active categories retrieved successfully",
+              data: [],
+            });
+          },
+        }),
+      );
+      emptyApp.use(globalErrorHandler);
+
+      const emptyServer = createServer(emptyApp);
+      const emptyBaseUrl = await startServer(emptyServer);
+      try {
+        const response = await fetch(`${emptyBaseUrl}/api/v1/categories`);
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), {
+          success: true,
+          message: "Active categories retrieved successfully",
+          data: [],
+        });
+      } finally {
+        await closeServer(emptyServer);
+      }
     });
   } finally {
     await closeServer(server);
