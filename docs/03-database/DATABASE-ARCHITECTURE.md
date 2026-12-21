@@ -46,13 +46,15 @@ The requirements readiness assessment remains **Not Ready**. MongoDB is required
 |---|---|---|---|
 | `_id` | ObjectId | Required | Proposed document identity. |
 | `name` | String | Required | Category name; format/uniqueness **TBD**. |
-| `description` | String | Required/expected | Category description is shown and maintained; exact requiredness and length **TBD**. |
-| `image` | String (URL/provider reference) | Required | Category image is required. Accepted formats, size, and provider reference **TBD**. |
-| `pricePerKg` | Decimal128 (proposed) | Required | Admin-defined unit price; currency, precision, and nonnegative/positive bounds **TBD**. |
-| `active` | Boolean | Required | Active/inactive; only active categories are offered for new requests. |
+| `description` | String | Required | Required for category creation; length **TBD**. |
+| `image` | String (URL/provider reference) | Required | Category creation uploads JPEG, PNG, or WebP to ImgBB; maximum size is 5 MB. |
+| `pricePerKg` | Number | Required | Category creation requires a finite positive number; currency and precision remain **TBD**. |
+| `isActive` | Boolean | Required | Defaults to `true` on category creation; only active categories are offered for new requests. |
 | `acceptedExamples` | String or string list | TBD/optional | Public category page asks for examples of accepted waste; exact management/source requirements are unresolved. |
 
 **Relationships:** referenced by request items for current-catalog identity, while request items retain the category name and price snapshot. Deactivate rather than delete after category use (BR-013, BR-058). Existing request details must not depend on the mutable catalog document.
+
+Category creation currently persists only the fields above that are in scope for the POST endpoint; it does not write `acceptedExamples`.
 
 ### 2.3 `serviceAreas` — assignment-backed
 

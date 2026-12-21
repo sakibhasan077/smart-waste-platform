@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer, type Server } from "node:http";
+import test from "node:test";
+import express, { type RequestHandler } from "express";
+import { createAuthMiddleware, type BetterAuthInstance } from "../../middleware/auth.js";
+import globalErrorHandler from "../../middleware/globalErrorHandler.js";
+import { imageUpload } from "../../middleware/image-upload.js";
+import { createCategoryRouter } from "./category.routes.js";
+
+const pngImage = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64",
+);
+
+const startServer = async (server: Server): Promise<string> => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+
+  if (!address || typeof address === "string") {
+    throw new Error("Test server did not bind to a TCP address");
+  }
+
+  return `http://127.0.0.1:${address.port}`;
+};
+
+const closeServer = async (server: Server): Promise<void> => {
+  await new Promise<void>((resolve, reject) => {
+    server.close((error) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve();
+      }
+    });
+  });
+};
+
+test("category creation route enforces auth before image upload and controller", async (t) => {
+  const sessions = new Map([
+    ["admin-token", { user: { id: "admin-id", role: "admin" } }],
+    ["customer-token", { user: { id: "customer-id", role: "customer" } }],
+    ["operator-token", { user: { id: "operator-id", role: "operator" } }],
+  ]);
+  const auth: BetterAuthInstance = {
+    api: {
+      getSession: async ({ headers }) => {
+        const token = headers.get("authorization")?.replace(/^Bearer\s+/i, "");
+        return token ? sessions.get(token) ?? null : null;
+      },
+    },
+  };
+  const guards = createAuthMiddleware(auth);
+  let controllerCalls = 0;
+  const controller: RequestHandler = (_req, res) => {
+    controllerCalls += 1;
+    res.status(201).json({ success: true });
+  };
+  const app = express();
+  app.use(
+    "/api/v1/admin/categories",
+    createCategoryRouter({
+      verifyToken: guards.verifyToken,
+      verifyAdmin: guards.verifyAdmin,
+      imageUpload,
+      createCategory: controller,
+    }),
+  );
+  app.use(globalErrorHandler);
+
+  const server = createServer(app);
+  const baseUrl = await startServer(server);
+  try {
+    await t.test("rejects a missing token", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories`, {
+        method: "POST",
+      });
+
+      assert.equal(response.status, 401);
+      assert.equal(controllerCalls, 0);
+    });
+
+    await t.test("rejects Customer and Operator users before upload parsing", async () => {
+      for (const token of ["customer-token", "operator-token"]) {
+        const response = await fetch(`${baseUrl}/api/v1/admin/categories`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+
+        assert.equal(response.status, 403);
+      }
+      assert.equal(controllerCalls, 0);
+    });
+
+    await t.test("rejects a missing image for an authenticated Admin", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories`, {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token" },
+      });
+
+      assert.equal(response.status, 400);
+      assert.equal(controllerCalls, 0);
+    });
+
+    await t.test("allows an Admin request with an uploaded image", async () => {
+      const formData = new FormData();
+      formData.append(
+        "image",
+        new Blob([pngImage], { type: "image/png" }),
+        "category.png",
+      );
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories`, {
+        method: "POST",
+        headers: { Authorization: "Bearer admin-token" },
+        body: formData,
+      });
+
+      assert.equal(response.status, 201);
+      assert.equal(controllerCalls, 1);
+    });
+  } finally {
+    await closeServer(server);
+  }
+});

@@ -1,10 +1,10 @@
 # API Architecture & Endpoint Planning
 
 **Project:** Smart Waste Collection & Recycling Platform  
-**Status:** Proposed API contract for review; not implementation-ready where marked **TBD**.  
+**Status:** Proposed API contract; Category creation is implemented, while other endpoints remain proposed or **TBD**.
 **Sources:** [Assignment-10_CAT_0014.pdf](../requirement-brief/Assignment-10_CAT_0014.pdf), [FUNCTIONAL-REQUIREMENTS.md](../01-requirements/FUNCTIONAL-REQUIREMENTS.md), [USE-CASE-SPECIFICATION.md](../01-requirements/USE-CASE-SPECIFICATION.md), [BUSINESS-RULES.md](../01-requirements/BUSINESS-RULES.md), [DATABASE-ARCHITECTURE.md](../03-database/DATABASE-ARCHITECTURE.md), [SYSTEM-ARCHITECTURE.md](../02-system-architecture/SYSTEM-ARCHITECTURE.md), and [ARCHITECTURE-DECISION-RECORDS.md](../10-decisions/ARCHITECTURE-DECISION-RECORDS.md).
 
-This document plans endpoint boundaries only. Paths and response shapes below are proposed conventions, not assignment-mandated URLs or finalized implementation contracts. Each endpoint is linked to documented functional requirements and use cases. No endpoint grants behavior beyond those sources; details not fixed by them remain **TBD**.
+This document records endpoint boundaries. Except for the implemented Category creation endpoint, paths and response shapes below are proposed conventions, not assignment-mandated URLs or finalized implementation contracts. Each endpoint is linked to documented functional requirements and use cases. No endpoint grants behavior beyond those sources; details not fixed by them remain **TBD**.
 
 ## 1. Design principles and conventions
 
@@ -57,11 +57,11 @@ Operator profile image capability is explicit (FR-036); Admin profile management
 |---|---|---|---|---|---|---|
 | `GET /api/v1/categories` | List active categories for public/customer use; Admin may list all | Guest, Customer, Admin | Optional paging; inactive inclusion only for Admin (filter details TBD) | Category summaries including available public details/price | 400; 500 | FR-004, FR-007, FR-038, UC-013, UC-009 |
 | `GET /api/v1/categories/{categoryId}` | View category details | Guest, Customer, Admin | Path identifier | Category details | 404; 500 | FR-007, FR-038, UC-013, UC-009 |
-| `POST /api/v1/admin/categories` | Create category | Admin | Name, description, required image, price/kg, active status | Created category summary | 400 validation/upload; 401/403; 500 | FR-038, FR-067, FR-068, UC-009 |
+| `POST /api/v1/admin/categories` | Create category | Admin | Multipart `name`, `description`, positive `pricePerKg`, required `image`; `isActive` defaults to true | Created category | 400 validation/upload; 401/403; 413; 502/503; 500 | FR-038, FR-067, FR-068, UC-009 |
 | `PATCH /api/v1/admin/categories/{categoryId}` | Update category and activation | Admin | Editable category fields | Updated summary | 400; 401/403; 404; 500 | FR-038, UC-009 |
 | `DELETE /api/v1/admin/categories/{categoryId}` | Delete unused category only | Admin | Path identifier | Deletion result | 401/403; 404; 409 if used in collection records; 500 | FR-038, BR-013, UC-009 |
 
-Existing request price/category history must remain intact; price snapshotting is server-controlled. Image delivery/storage protocol is subject to image-host choice (ADR-008).
+Category creation accepts `multipart/form-data`; it trims the required name and description, requires a finite positive `pricePerKg`, and sets `isActive` to true. The existing upload middleware validates JPEG, PNG, or WebP signatures and limits images to 5 MB. Express uploads the image to ImgBB and persists only the returned direct image URL. Successful responses use the standard `{ "success": true, "message": "...", "data": ... }` envelope with status 201. The ImgBB API key and provider response details are not returned. Existing request price/category history must remain intact; price snapshotting is server-controlled.
 
 ### 3.4 Service Areas
 

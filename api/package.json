@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "type-check": "tsc --noEmit",
-    "test": "tsx --test src/middleware/auth.test.ts src/middleware/image-upload.test.ts src/services/imgbb.service.test.ts"
+    "test": "tsx --test src/middleware/auth.test.ts src/middleware/image-upload.test.ts src/services/imgbb.service.test.ts src/modules/category/category.service.test.ts src/modules/category/category.routes.test.ts"
   },
   "keywords": [],
   "author": "",
