@@ -8,7 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "type-check": "tsc --noEmit",
-    "test": "tsx --test src/middleware/auth.test.ts"
+    "test": "tsx --test src/middleware/auth.test.ts src/middleware/image-upload.test.ts src/services/imgbb.service.test.ts"
   },
   "keywords": [],
   "author": "",
@@ -20,12 +20,15 @@
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
+    "file-type": "^22.4.0",
     "mongodb": "^7.10.1",
-    "mongoose": "^9.13.6"
+    "mongoose": "^9.13.6",
+    "multer": "^2.5.0"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
+    "@types/multer": "^2.3.0",
     "@types/node": "^26.6.12",
     "nodemon": "^3.1.14",
     "tsx": "^4.23.16",
