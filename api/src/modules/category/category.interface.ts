@@ -12,6 +12,7 @@ export interface CategoryCreateInput {
   name: string;
   description: string;
   pricePerKg: number;
+  isActive: boolean;
 }
 
 export type CategoryDocument = HydratedDocument<Category>;

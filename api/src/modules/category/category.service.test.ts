@@ -29,7 +29,7 @@ const createDependencies = (
   ...overrides,
 });
 
-test("category service uploads the image and saves a normalized active category", async () => {
+test("category service uploads the image and saves a normalized category", async () => {
   let uploadedBuffer: Buffer | undefined;
   let savedCategory: Category | undefined;
   const service = createCategoryService(
@@ -54,6 +54,51 @@ test("category service uploads the image and saves a normalized active category"
   assert.equal(savedCategory?.pricePerKg, 12.5);
   assert.equal(savedCategory?.isActive, true);
   assert.equal(created.name, "Mixed Paper");
+});
+
+test("category service stores multipart isActive values and defaults omitted values to true", async (t) => {
+  await t.test('isActive "true" creates an active category', async () => {
+    const service = createCategoryService(createDependencies());
+    const category = await service({ ...categoryInput, isActive: "true" }, imageBuffer);
+    assert.equal(category.isActive, true);
+  });
+
+  await t.test('isActive "false" creates an inactive category', async () => {
+    const service = createCategoryService(createDependencies());
+    const category = await service({ ...categoryInput, isActive: "false" }, imageBuffer);
+    assert.equal(category.isActive, false);
+  });
+
+  await t.test("omitted isActive defaults to true", async () => {
+    const service = createCategoryService(createDependencies());
+    const category = await service(categoryInput, imageBuffer);
+    assert.equal(category.isActive, true);
+  });
+});
+
+test("category service rejects invalid isActive values before upload", async () => {
+  let uploadCalls = 0;
+  const service = createCategoryService(
+    createDependencies({
+      uploadImage: async () => {
+        uploadCalls += 1;
+        return "https://i.ibb.co/category-image.png";
+      },
+    }),
+  );
+
+  for (const isActive of ["True", " false", "", true, false, 1, null]) {
+    await assert.rejects(
+      service({ ...categoryInput, isActive }, imageBuffer),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 400);
+        return true;
+      },
+    );
+  }
+
+  assert.equal(uploadCalls, 0);
 });
 
 test("category model defaults active and requires an image and positive price", async () => {

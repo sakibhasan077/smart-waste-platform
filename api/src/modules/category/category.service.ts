@@ -49,7 +49,15 @@ const normalizeInput = (input: unknown): CategoryCreateInput => {
     throw new AppError(400, "pricePerKg must be a positive number");
   }
 
-  return { name, description, pricePerKg };
+  let isActive = true;
+  if (Object.hasOwn(input, "isActive")) {
+    if (input.isActive !== "true" && input.isActive !== "false") {
+      throw new AppError(400, "isActive must be 'true' or 'false'");
+    }
+    isActive = input.isActive === "true";
+  }
+
+  return { name, description, pricePerKg, isActive };
 };
 
 const categoryListFields = "_id name description image pricePerKg";
@@ -80,7 +88,6 @@ export const createCategoryService = (
     const category: Category = {
       ...categoryInput,
       image: imageUrl,
-      isActive: true,
     };
 
     try {
