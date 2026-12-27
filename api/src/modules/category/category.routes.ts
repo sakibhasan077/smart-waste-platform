@@ -7,6 +7,7 @@ export interface CategoryRouteDependencies {
   optionalImageUpload: RequestHandler;
   createCategory: RequestHandler;
   updateCategory: RequestHandler;
+  deleteCategory: RequestHandler;
   getAllCategories: RequestHandler;
 }
 
@@ -37,6 +38,12 @@ export const createCategoryRouter = (
     dependencies.verifyAdmin,
     dependencies.optionalImageUpload,
     dependencies.updateCategory,
+  );
+  router.delete(
+    "/:id",
+    dependencies.verifyToken,
+    dependencies.verifyAdmin,
+    dependencies.deleteCategory,
   );
   return router;
 };

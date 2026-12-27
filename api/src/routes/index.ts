@@ -3,6 +3,7 @@ import { verifyAdmin, verifyToken } from "../middleware/auth-guards.js";
 import { imageUpload, optionalImageUpload } from "../middleware/image-upload.js";
 import {
   createCategoryController,
+  deleteCategoryController,
   getActiveCategoriesController,
   getAllCategoriesController,
   updateCategoryController,
@@ -28,6 +29,7 @@ router.use(
     imageUpload,
     optionalImageUpload,
     createCategory: createCategoryController,
+    deleteCategory: deleteCategoryController,
     updateCategory: updateCategoryController,
     getAllCategories: getAllCategoriesController,
   }),

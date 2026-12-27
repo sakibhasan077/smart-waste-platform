@@ -6,6 +6,7 @@ import {
   createGetActiveCategoriesService,
   createGetAllCategoriesService,
   createCategoryService,
+  createDeleteCategoryService,
   createUpdateCategoryService,
 } from "./category.service.js";
 import type { Category, CategoryDocument } from "./category.interface.js";
@@ -434,4 +435,121 @@ test("category PATCH does not save on image upload or database save failure", as
       },
     );
   });
+});
+
+const createDeleteDependencies = (
+  overrides: Partial<{
+    findCategoryById: (id: string) => Promise<CategoryDocument | null>;
+    saveCategory: (category: CategoryDocument) => Promise<CategoryDocument>;
+  }> = {},
+) => ({
+  findCategoryById: async () => makeExistingCategory(),
+  saveCategory: async (category: CategoryDocument) => category,
+  ...overrides,
+});
+
+test("category DELETE deactivates and saves without a physical deletion operation", async () => {
+  const category = makeExistingCategory();
+  const original = {
+    name: category.name,
+    description: category.description,
+    image: category.image,
+    pricePerKg: category.pricePerKg,
+  };
+  let saveCalls = 0;
+  let savedDocument: CategoryDocument | undefined;
+  const operations: string[] = [];
+  const service = createDeleteCategoryService(
+    createDeleteDependencies({
+      findCategoryById: async () => {
+        operations.push("findCategoryById");
+        return category;
+      },
+      saveCategory: async (document) => {
+        operations.push("saveCategory");
+        saveCalls += 1;
+        savedDocument = document;
+        return document;
+      },
+    }),
+  );
+
+  const result = await service(categoryId);
+
+  assert.equal(saveCalls, 1);
+  assert.deepEqual(operations, ["findCategoryById", "saveCategory"]);
+  assert.equal(savedDocument, category);
+  assert.equal(result, category);
+  assert.equal(result.isActive, false);
+  assert.deepEqual(
+    {
+      name: result.name,
+      description: result.description,
+      image: result.image,
+      pricePerKg: result.pricePerKg,
+    },
+    original,
+  );
+});
+
+test("category DELETE validates IDs and returns 404 for a valid missing ID", async (t) => {
+  await t.test("invalid ID returns 400 without lookup", async () => {
+    let lookupCalls = 0;
+    const service = createDeleteCategoryService(
+      createDeleteDependencies({
+        findCategoryById: async () => {
+          lookupCalls += 1;
+          return makeExistingCategory();
+        },
+      }),
+    );
+
+    await assert.rejects(service("not-an-object-id"), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.statusCode, 400);
+      return true;
+    });
+    assert.equal(lookupCalls, 0);
+  });
+
+  await t.test("valid but missing Category returns 404", async () => {
+    const service = createDeleteCategoryService(
+      createDeleteDependencies({ findCategoryById: async () => null }),
+    );
+    await assert.rejects(service(categoryId), (error: unknown) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.statusCode, 404);
+      return true;
+    });
+  });
+});
+
+test("category DELETE returns a safe error when saving deactivation fails", async () => {
+  const service = createDeleteCategoryService(
+    createDeleteDependencies({
+      saveCategory: async () => {
+        throw new Error("database details must not escape");
+      },
+    }),
+  );
+
+  await assert.rejects(service(categoryId), (error: unknown) => {
+    assert.ok(error instanceof AppError);
+    assert.equal(error.statusCode, 500);
+    assert.equal(error.message, "Failed to deactivate category");
+    return true;
+  });
+});
+
+test("deactivated category is excluded from public category results", async () => {
+  const category = makeExistingCategory();
+  const deleteService = createDeleteCategoryService(
+    createDeleteDependencies({ findCategoryById: async () => category }),
+  );
+  await deleteService(categoryId);
+
+  const publicListService = createGetActiveCategoriesService(async (filter) =>
+    category.isActive === filter.isActive ? [category] : [],
+  );
+  assert.deepEqual(await publicListService(), []);
 });

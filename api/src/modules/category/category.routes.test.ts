@@ -56,6 +56,7 @@ test("category creation route enforces auth before image upload and controller",
   };
   const guards = createAuthMiddleware(auth);
   let controllerCalls = 0;
+  let deleteCalls = 0;
   const controller: RequestHandler = (_req, res) => {
     controllerCalls += 1;
     res.status(201).json({ success: true });
@@ -63,6 +64,15 @@ test("category creation route enforces auth before image upload and controller",
   const updateController: RequestHandler = (_req, res) => {
     controllerCalls += 1;
     res.status(200).json({ success: true });
+  };
+  const deleteController: RequestHandler = (_req, res) => {
+    deleteCalls += 1;
+    res.status(200).json({
+      success: true,
+      message:
+        "Category deactivated; permanent deletion is unavailable until collection usage can be verified.",
+      data: { isActive: false },
+    });
   };
   const categories = [
     { _id: "active-id", name: "Paper", isActive: true },
@@ -85,6 +95,7 @@ test("category creation route enforces auth before image upload and controller",
       optionalImageUpload,
       createCategory: controller,
       updateCategory: updateController,
+      deleteCategory: deleteController,
       getAllCategories,
     }),
   );
@@ -203,6 +214,39 @@ test("category creation route enforces auth before image upload and controller",
         success: true,
         message: "Categories retrieved successfully",
         data: categories,
+      });
+    });
+
+    await t.test("DELETE rejects a missing token and non-admin users", async () => {
+      const url = `${baseUrl}/api/v1/admin/categories/507f1f77bcf86cd799439011`;
+      const missingToken = await fetch(url, { method: "DELETE" });
+      assert.equal(missingToken.status, 401);
+
+      for (const token of ["customer-token", "operator-token"]) {
+        const response = await fetch(url, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 403);
+      }
+      assert.equal(deleteCalls, 0);
+    });
+
+    await t.test("Admin DELETE reaches the deactivation controller", async () => {
+      const response = await fetch(
+        `${baseUrl}/api/v1/admin/categories/507f1f77bcf86cd799439011`,
+        {
+          method: "DELETE",
+          headers: { Authorization: "Bearer admin-token" },
+        },
+      );
+      assert.equal(response.status, 200);
+      assert.equal(deleteCalls, 1);
+      assert.deepEqual(await response.json(), {
+        success: true,
+        message:
+          "Category deactivated; permanent deletion is unavailable until collection usage can be verified.",
+        data: { isActive: false },
       });
     });
   } finally {

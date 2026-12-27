@@ -4,6 +4,7 @@ import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import {
   createCategory,
+  deleteCategory,
   getActiveCategories,
   getAllCategories,
   updateCategory,
@@ -36,6 +37,20 @@ export const updateCategoryController: RequestHandler = catchAsync(
       statusCode: 200,
       success: true,
       message: "Category updated successfully",
+      data: category,
+    });
+  },
+);
+
+export const deleteCategoryController: RequestHandler = catchAsync(
+  async (req, res) => {
+    const categoryId = typeof req.params.id === "string" ? req.params.id : "";
+    const category = await deleteCategory(categoryId);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message:
+        "Category deactivated; permanent deletion is unavailable until collection usage can be verified.",
       data: category,
     });
   },

@@ -239,6 +239,53 @@ export const createUpdateCategoryService = (
 
 export const updateCategory = createUpdateCategoryService();
 
+interface CategoryDeleteServiceDependencies {
+  findCategoryById: (id: string) => Promise<CategoryDocument | null>;
+  saveCategory: (category: CategoryDocument) => Promise<CategoryDocument>;
+}
+
+const defaultCategoryDeleteDependencies: CategoryDeleteServiceDependencies = {
+  findCategoryById: (id) => CategoryModel.findById(id).exec(),
+  saveCategory: (category) => category.save(),
+};
+
+export const createDeleteCategoryService = (
+  dependencies: CategoryDeleteServiceDependencies =
+    defaultCategoryDeleteDependencies,
+) => {
+  return async (id: string): Promise<CategoryDocument> => {
+    if (!mongoose.isValidObjectId(id)) {
+      throw new AppError(400, "Invalid category ID");
+    }
+
+    let category: CategoryDocument | null;
+    try {
+      category = await dependencies.findCategoryById(id);
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      throw new AppError(500, "Failed to deactivate category");
+    }
+
+    if (!category) {
+      throw new AppError(404, "Category not found");
+    }
+
+    category.isActive = false;
+    try {
+      return await dependencies.saveCategory(category);
+    } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
+      throw new AppError(500, "Failed to deactivate category");
+    }
+  };
+};
+
+export const deleteCategory = createDeleteCategoryService();
+
 export const createGetAllCategoriesService = (
   findAllCategories: () => Promise<CategoryDocument[]> = () =>
     CategoryModel.find()
