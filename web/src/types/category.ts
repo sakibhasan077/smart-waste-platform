@@ -1,0 +1,19 @@
+export interface Category {
+  _id: string;
+  name: string;
+  description: string;
+  image: string;
+  pricePerKg: number;
+  isActive: boolean;
+}
+
+export type ApiResponse<T> =
+  | {
+      success: true;
+      message: string;
+      data: T;
+    }
+  | {
+      success: false;
+      message: string;
+    };
