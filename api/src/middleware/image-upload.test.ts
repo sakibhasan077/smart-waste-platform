@@ -4,7 +4,7 @@ import { createServer, type Server } from "node:http";
 import test from "node:test";
 import express from "express";
 import globalErrorHandler from "./globalErrorHandler.js";
-import { imageUpload } from "./image-upload.js";
+import { imageUpload, optionalImageUpload } from "./image-upload.js";
 
 const pngImage = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
@@ -136,6 +136,53 @@ test("image upload middleware validates file signatures and enforces limits", as
       });
 
       assert.equal(response.status, 413);
+    });
+  } finally {
+    await closeServer(server);
+  }
+});
+
+test("optional image upload middleware allows requests without a file and validates files when present", async (t) => {
+  const app = express();
+  app.use(express.json());
+  app.patch("/upload", optionalImageUpload, (req, res) => {
+    res.json({ hasFile: Boolean(req.file), name: req.body.name });
+  });
+  app.use(globalErrorHandler);
+
+  const server = createServer(app);
+  const baseUrl = await startServer(server);
+  try {
+    await t.test("continues when no image is provided", async () => {
+      const response = await fetch(`${baseUrl}/upload`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Paper" }),
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { hasFile: false, name: "Paper" });
+    });
+
+    await t.test("accepts a supported multipart image", async () => {
+      const formData = new FormData();
+      formData.append("name", "Paper");
+      formData.append("image", new Blob([pngImage]), "paper.png");
+      const response = await fetch(`${baseUrl}/upload`, {
+        method: "PATCH",
+        body: formData,
+      });
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { hasFile: true, name: "Paper" });
+    });
+
+    await t.test("rejects unsupported multipart image content", async () => {
+      const formData = new FormData();
+      formData.append("image", new Blob([Buffer.from("not an image")]), "fake.png");
+      const response = await fetch(`${baseUrl}/upload`, {
+        method: "PATCH",
+        body: formData,
+      });
+      assert.equal(response.status, 400);
     });
   } finally {
     await closeServer(server);

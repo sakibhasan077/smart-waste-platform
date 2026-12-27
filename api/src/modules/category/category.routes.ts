@@ -4,7 +4,9 @@ export interface CategoryRouteDependencies {
   verifyToken: RequestHandler;
   verifyAdmin: RequestHandler;
   imageUpload: RequestHandler;
+  optionalImageUpload: RequestHandler;
   createCategory: RequestHandler;
+  updateCategory: RequestHandler;
   getAllCategories: RequestHandler;
 }
 
@@ -28,6 +30,13 @@ export const createCategoryRouter = (
     dependencies.verifyAdmin,
     dependencies.imageUpload,
     dependencies.createCategory,
+  );
+  router.patch(
+    "/:id",
+    dependencies.verifyToken,
+    dependencies.verifyAdmin,
+    dependencies.optionalImageUpload,
+    dependencies.updateCategory,
   );
   return router;
 };

@@ -5,7 +5,7 @@ import test from "node:test";
 import express, { type RequestHandler } from "express";
 import { createAuthMiddleware, type BetterAuthInstance } from "../../middleware/auth.js";
 import globalErrorHandler from "../../middleware/globalErrorHandler.js";
-import { imageUpload } from "../../middleware/image-upload.js";
+import { imageUpload, optionalImageUpload } from "../../middleware/image-upload.js";
 import {
   createCategoryRouter,
   createPublicCategoryRouter,
@@ -60,6 +60,10 @@ test("category creation route enforces auth before image upload and controller",
     controllerCalls += 1;
     res.status(201).json({ success: true });
   };
+  const updateController: RequestHandler = (_req, res) => {
+    controllerCalls += 1;
+    res.status(200).json({ success: true });
+  };
   const categories = [
     { _id: "active-id", name: "Paper", isActive: true },
     { _id: "inactive-id", name: "Glass", isActive: false },
@@ -78,7 +82,9 @@ test("category creation route enforces auth before image upload and controller",
       verifyToken: guards.verifyToken,
       verifyAdmin: guards.verifyAdmin,
       imageUpload,
+      optionalImageUpload,
       createCategory: controller,
+      updateCategory: updateController,
       getAllCategories,
     }),
   );
@@ -142,6 +148,49 @@ test("category creation route enforces auth before image upload and controller",
 
       assert.equal(response.status, 201);
       assert.equal(controllerCalls, 1);
+    });
+
+    await t.test("rejects PATCH requests without an Admin token", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories/507f1f77bcf86cd799439011`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ isActive: false }),
+      });
+
+      assert.equal(response.status, 401);
+      assert.equal(controllerCalls, 1);
+    });
+
+    await t.test("rejects Customer and Operator PATCH requests before the controller", async () => {
+      for (const token of ["customer-token", "operator-token"]) {
+        const response = await fetch(
+          `${baseUrl}/api/v1/admin/categories/507f1f77bcf86cd799439011`,
+          {
+            method: "PATCH",
+            headers: {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ isActive: false }),
+          },
+        );
+        assert.equal(response.status, 403);
+      }
+      assert.equal(controllerCalls, 1);
+    });
+
+    await t.test("allows an Admin PATCH without an image file", async () => {
+      const response = await fetch(`${baseUrl}/api/v1/admin/categories/507f1f77bcf86cd799439011`, {
+        method: "PATCH",
+        headers: {
+          Authorization: "Bearer admin-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ isActive: false }),
+      });
+
+      assert.equal(response.status, 200);
+      assert.equal(controllerCalls, 2);
     });
 
     await t.test("returns all categories, including inactive categories, to Admin", async () => {

@@ -1,10 +1,11 @@
 import { Router } from "express";
 import { verifyAdmin, verifyToken } from "../middleware/auth-guards.js";
-import { imageUpload } from "../middleware/image-upload.js";
+import { imageUpload, optionalImageUpload } from "../middleware/image-upload.js";
 import {
   createCategoryController,
   getActiveCategoriesController,
   getAllCategoriesController,
+  updateCategoryController,
 } from "../modules/category/category.controller.js";
 import {
   createCategoryRouter,
@@ -25,7 +26,9 @@ router.use(
     verifyToken,
     verifyAdmin,
     imageUpload,
+    optionalImageUpload,
     createCategory: createCategoryController,
+    updateCategory: updateCategoryController,
     getAllCategories: getAllCategoriesController,
   }),
 );

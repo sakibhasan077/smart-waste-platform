@@ -13,23 +13,28 @@ const parseImage = multer({
   },
 }).single("image");
 
-const validateImageSignature: RequestHandler = catchAsync(
-  async (req, _res, next) => {
-    if (!req.file) {
-      throw new AppError(400, "Image file is required");
-    }
+const createImageUpload = (required: boolean): RequestHandler => {
+  const validateImageSignature: RequestHandler = catchAsync(
+    async (req, _res, next) => {
+      if (!req.file) {
+        if (required) {
+          throw new AppError(400, "Image file is required");
+        }
+        next();
+        return;
+      }
 
-    const detectedType = await detectSupportedImageType(req.file.buffer);
-    if (!detectedType) {
-      throw new AppError(400, "Only JPEG, PNG, and WebP images are supported");
-    }
+      const detectedType = await detectSupportedImageType(req.file.buffer);
+      if (!detectedType) {
+        throw new AppError(400, "Only JPEG, PNG, and WebP images are supported");
+      }
 
-    req.file.mimetype = detectedType.mime;
-    next();
-  },
-);
+      req.file.mimetype = detectedType.mime;
+      next();
+    },
+  );
 
-export const imageUpload: RequestHandler = (req, res, next) => {
+  return (req, res, next) => {
   parseImage(req, res, (error: unknown) => {
     if (error instanceof multer.MulterError) {
       if (error.code === "LIMIT_FILE_SIZE") {
@@ -50,3 +55,7 @@ export const imageUpload: RequestHandler = (req, res, next) => {
     validateImageSignature(req, res, next);
   });
 };
+};
+
+export const imageUpload: RequestHandler = createImageUpload(true);
+export const optionalImageUpload: RequestHandler = createImageUpload(false);

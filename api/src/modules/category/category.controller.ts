@@ -6,6 +6,7 @@ import {
   createCategory,
   getActiveCategories,
   getAllCategories,
+  updateCategory,
 } from "./category.service.js";
 
 export const createCategoryController: RequestHandler = catchAsync(
@@ -19,6 +20,22 @@ export const createCategoryController: RequestHandler = catchAsync(
       statusCode: 201,
       success: true,
       message: "Category created successfully",
+      data: category,
+    });
+  },
+);
+
+export const updateCategoryController: RequestHandler = catchAsync(
+  async (req, res) => {
+    const categoryId = typeof req.params.id === "string" ? req.params.id : "";
+    const category = await updateCategory(categoryId, req.body, {
+      isMultipart: Boolean(req.is("multipart/form-data")),
+      ...(req.file ? { imageBuffer: req.file.buffer } : {}),
+    });
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Category updated successfully",
       data: category,
     });
   },
