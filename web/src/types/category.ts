@@ -17,3 +17,14 @@ export type ApiResponse<T> =
       success: false;
       message: string;
     };
+
+export type CategoryCreateResult =
+  | {
+      success: true;
+      message: string;
+      data: Category;
+    }
+  | {
+      success: false;
+      message: string;
+    };

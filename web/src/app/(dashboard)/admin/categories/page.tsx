@@ -1,5 +1,6 @@
 import Image from "next/image";
 import { getAdminCategories } from "@/lib/services/category-service";
+import { CategoryCreateDialog } from "./category-create-dialog";
 
 const priceFormatter = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
@@ -23,10 +24,13 @@ export default async function CategoryPage() {
             Browse category details, current pricing, and availability.
           </p>
         </div>
-        <p className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
-          <span className="font-semibold text-foreground">{categories.length}</span>
-          {categories.length === 1 ? "category" : "categories"}
-        </p>
+        <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+          <p className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-sm text-muted-foreground">
+            <span className="font-semibold text-foreground">{categories.length}</span>
+            {categories.length === 1 ? "category" : "categories"}
+          </p>
+          <CategoryCreateDialog />
+        </div>
       </header>
 
       <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm shadow-foreground/5">
