@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { getAdminCategories } from "@/lib/services/category-service";
 import { CategoryCreateDialog } from "./category-create-dialog";
+import { CategoryEditDialog } from "./category-edit-dialog";
 
 const priceFormatter = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 2,
@@ -60,7 +61,7 @@ export default async function CategoryPage() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] border-collapse text-left">
+            <table className="w-full min-w-[860px] border-collapse text-left">
               <caption className="sr-only">
                 Waste categories with image, description, price per kilogram, and status
               </caption>
@@ -89,6 +90,12 @@ export default async function CategoryPage() {
                     className="px-5 py-3 text-xs font-semibold tracking-wide text-muted-foreground uppercase"
                   >
                     Status
+                  </th>
+                  <th
+                    scope="col"
+                    className="px-5 py-3 text-right text-xs font-semibold tracking-wide text-muted-foreground uppercase sm:px-6"
+                  >
+                    Actions
                   </th>
                 </tr>
               </thead>
@@ -138,6 +145,9 @@ export default async function CategoryPage() {
                         />
                         {category.isActive ? "Active" : "Inactive"}
                       </span>
+                    </td>
+                    <td className="whitespace-nowrap px-5 py-4 text-right sm:px-6">
+                      <CategoryEditDialog category={category} />
                     </td>
                   </tr>
                 ))}

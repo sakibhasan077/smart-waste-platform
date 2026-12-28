@@ -28,3 +28,14 @@ export type CategoryCreateResult =
       success: false;
       message: string;
     };
+
+export type CategoryUpdateResult =
+  | {
+      success: true;
+      message: string;
+      data: Category;
+    }
+  | {
+      success: false;
+      message: string;
+    };

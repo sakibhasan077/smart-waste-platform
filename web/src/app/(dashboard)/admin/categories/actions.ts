@@ -2,7 +2,12 @@
 
 import { revalidatePath } from "next/cache";
 import { getToken, requiredRole } from "@/lib/core/server-session";
-import type { ApiResponse, Category, CategoryCreateResult } from "@/types/category";
+import type {
+  ApiResponse,
+  Category,
+  CategoryCreateResult,
+  CategoryUpdateResult,
+} from "@/types/category";
 
 const allowedImageTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const maxImageSize = 5 * 1024 * 1024;
@@ -122,6 +127,132 @@ export async function createCategoryAction(
   return {
     success: true,
     message: payload.message || "Category created successfully.",
+    data: payload.data,
+  };
+}
+
+export async function updateCategoryAction(
+  categoryId: string,
+  formData: FormData,
+): Promise<CategoryUpdateResult> {
+  await requiredRole("admin");
+  const token = await getToken();
+
+  if (
+    typeof categoryId !== "string" ||
+    !categoryId.trim() ||
+    !(formData instanceof FormData)
+  ) {
+    return { success: false, message: "Category details are invalid. Please try again." };
+  }
+
+  const id = categoryId.trim();
+  const name = readText(formData, "name")?.trim();
+  const description = readText(formData, "description")?.trim();
+  const rawPrice = readText(formData, "pricePerKg");
+  const rawIsActive = readText(formData, "isActive");
+  const imageEntry = formData.get("image");
+
+  if (!name) return { success: false, message: "Enter a category name." };
+  if (!description) return { success: false, message: "Enter a description." };
+
+  const pricePerKg = rawPrice === null ? Number.NaN : Number(rawPrice);
+  if (!Number.isFinite(pricePerKg) || pricePerKg <= 0) {
+    return { success: false, message: "Price per kg must be a positive number." };
+  }
+
+  if (rawIsActive !== "true" && rawIsActive !== "false") {
+    return { success: false, message: "Choose whether the category is active." };
+  }
+  const isActive = rawIsActive === "true";
+
+  let replacementImage: File | null = null;
+  if (imageEntry instanceof File && imageEntry.size > 0) {
+    if (!allowedImageTypes.has(imageEntry.type)) {
+      return { success: false, message: "Use a JPEG, PNG, or WebP image." };
+    }
+    if (imageEntry.size > maxImageSize) {
+      return { success: false, message: "Image must be 5 MB or smaller." };
+    }
+    replacementImage = imageEntry;
+  } else if (imageEntry !== null && !(imageEntry instanceof File)) {
+    return { success: false, message: "Choose a valid category image." };
+  }
+
+  const apiBaseUrl = process.env.NEXT_PUBLIC_AUTH_URL?.trim();
+  if (!apiBaseUrl) {
+    return { success: false, message: "Category service is unavailable. Please try again." };
+  }
+
+  let endpoint: string;
+  try {
+    endpoint = new URL(
+      `/api/v1/admin/categories/${encodeURIComponent(id)}`,
+      apiBaseUrl,
+    ).toString();
+  } catch {
+    return { success: false, message: "Category service is unavailable. Please try again." };
+  }
+
+  let response: Response;
+  try {
+    if (replacementImage) {
+      const requestData = new FormData();
+      requestData.append("name", name);
+      requestData.append("description", description);
+      requestData.append("pricePerKg", String(pricePerKg));
+      requestData.append("isActive", String(isActive));
+      requestData.append("image", replacementImage, replacementImage.name);
+
+      response = await fetch(endpoint, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${token}` },
+        body: requestData,
+        cache: "no-store",
+      });
+    } else {
+      response = await fetch(endpoint, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name,
+          description,
+          pricePerKg,
+          isActive,
+        }),
+        cache: "no-store",
+      });
+    }
+  } catch {
+    return { success: false, message: "Unable to reach the category service. Please try again." };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return { success: false, message: "The category service returned an unexpected response." };
+  }
+
+  if (!response.ok || !isApiResponse(payload) || !payload.success) {
+    const message =
+      response.status < 500 && isApiResponse(payload) && !payload.success
+        ? payload.message
+        : "Unable to update the category. Please try again.";
+    return { success: false, message };
+  }
+
+  if (!isCategory(payload.data)) {
+    return { success: false, message: "The category service returned an unexpected response." };
+  }
+
+  revalidatePath("/admin/categories");
+  return {
+    success: true,
+    message: payload.message || "Category updated successfully.",
     data: payload.data,
   };
 }
