@@ -12,6 +12,14 @@ import {
   createCategoryRouter,
   createPublicCategoryRouter,
 } from "../modules/category/category.routes.js";
+import {
+  convertCustomerController,
+  createOperatorController,
+  getOperatorController,
+  listOperatorsController,
+  updateOperatorController,
+} from "../modules/operator/operator.controller.js";
+import { createOperatorRouter } from "../modules/operator/operator.routes.js";
 const router = Router();
 
 router.use(
@@ -32,6 +40,19 @@ router.use(
     deleteCategory: deleteCategoryController,
     updateCategory: updateCategoryController,
     getAllCategories: getAllCategoriesController,
+  }),
+);
+
+router.use(
+  "/admin/operators",
+  createOperatorRouter({
+    verifyToken,
+    verifyAdmin,
+    createOperator: createOperatorController,
+    convertCustomer: convertCustomerController,
+    listOperators: listOperatorsController,
+    getOperator: getOperatorController,
+    updateOperator: updateOperatorController,
   }),
 );
 
