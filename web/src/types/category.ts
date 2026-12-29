@@ -7,6 +7,14 @@ export interface Category {
   isActive: boolean;
 }
 
+export interface PublicCategory {
+  _id: string;
+  name: string;
+  description: string;
+  image: string;
+  pricePerKg: number;
+}
+
 export type ApiResponse<T> =
   | {
       success: true;
