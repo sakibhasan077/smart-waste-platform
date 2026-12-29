@@ -2,7 +2,9 @@ import { betterAuth } from "better-auth";
 import { MongoClient } from "mongodb";
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { bearer } from "better-auth/plugins";
+import { admin } from "better-auth/plugins/admin";
 import { z } from "zod";
+import { adminPluginOptions } from "./admin-plugin";
 
 const client = new MongoClient(process.env.MONGODB_URI as string);
 const db = client.db("eco-cycle");
@@ -21,13 +23,6 @@ export const auth = betterAuth({
         required: false,
         input: true,
       },
-      role: {
-        type: "string",
-        required: false,
-        defaultValue: "customer",
-        input: false,
-      },
-
       acceptedTerms: {
         type: "boolean",
         required: false,
@@ -46,5 +41,5 @@ export const auth = betterAuth({
       clientSecret: process.env.GOOGLE_CLIENT_SECRET as string,
     },
   },
-  plugins: [bearer()],
+  plugins: [bearer(), admin(adminPluginOptions)],
 });

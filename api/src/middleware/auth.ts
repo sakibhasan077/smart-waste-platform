@@ -13,6 +13,7 @@ interface BetterAuthSession {
   user: {
     id: string;
     role?: unknown;
+    banned?: unknown;
   };
 }
 
@@ -57,6 +58,10 @@ export const createAuthMiddleware = (auth: BetterAuthInstance) => {
 
     if (!session) {
       throw new AppError(401, "Authentication required");
+    }
+
+    if (session.user.banned === true) {
+      throw new AppError(403, "Account is deactivated");
     }
 
     if (

@@ -11,6 +11,7 @@ interface Session {
   user: {
     id: string;
     role?: unknown;
+    banned?: boolean;
   };
 }
 
@@ -40,9 +41,11 @@ const closeServer = async (server: Server): Promise<void> => {
 
 test("Better Auth middleware enforces bearer sessions and role guards", async (t) => {
   const sessions = new Map<string, Session>([
-    ["customer-token", { user: { id: "customer-id", role: "customer" } }],
-    ["operator-token", { user: { id: "operator-id", role: "operator" } }],
-    ["admin-token", { user: { id: "admin-id", role: "admin" } }],
+    ["customer-token", { user: { id: "customer-id", role: "customer", banned: false } }],
+    ["operator-token", { user: { id: "operator-id", role: "operator", banned: false } }],
+    ["admin-token", { user: { id: "admin-id", role: "admin", banned: false } }],
+    ["banned-operator-token", { user: { id: "banned-operator-id", role: "operator", banned: true } }],
+    ["banned-admin-token", { user: { id: "banned-admin-id", role: "admin", banned: true } }],
     ["invalid-role-token", { user: { id: "user-id", role: "unexpected" } }],
   ]);
   let verificationCalls = 0;
@@ -146,6 +149,24 @@ test("Better Auth middleware enforces bearer sessions and role guards", async (t
         headers: { Authorization: "Bearer admin-token" },
       });
       assert.equal(revoked.status, 401);
+    });
+
+    await t.test("rejects banned accounts even with a valid session", async () => {
+      const bannedOperator = await fetch(`${baseUrl}/operator`, {
+        headers: { Authorization: "Bearer banned-operator-token" },
+      });
+      assert.equal(bannedOperator.status, 403);
+      assert.deepEqual(await bannedOperator.json(), {
+        message: "Account is deactivated",
+      });
+
+      const bannedAdmin = await fetch(`${baseUrl}/admin`, {
+        headers: { Authorization: "Bearer banned-admin-token" },
+      });
+      assert.equal(bannedAdmin.status, 403);
+      assert.deepEqual(await bannedAdmin.json(), {
+        message: "Account is deactivated",
+      });
     });
 
     await t.test("rejects unknown roles and cross-role access", async () => {

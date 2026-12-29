@@ -1,7 +1,9 @@
 import { mongodbAdapter } from "@better-auth/mongo-adapter";
 import { betterAuth } from "better-auth";
+import { admin } from "better-auth/plugins/admin";
 import { bearer } from "better-auth/plugins";
 import { MongoClient } from "mongodb";
+import { adminPluginOptions } from "./admin-plugin.js";
 import env from "./env.js";
 
 const mongoClient = new MongoClient(env.DATABASE_URL);
@@ -13,14 +15,13 @@ export const auth = betterAuth({
   }),
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.AUTH_SERVER_URL,
-  plugins: [bearer()],
+  plugins: [bearer(), admin(adminPluginOptions)],
   user: {
     additionalFields: {
-      role: {
+      phoneNumber: {
         type: "string",
         required: false,
-        defaultValue: "customer",
-        input: false,
+        input: true,
       },
     },
   },
