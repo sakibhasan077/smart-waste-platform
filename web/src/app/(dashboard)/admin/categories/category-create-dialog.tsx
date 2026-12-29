@@ -77,7 +77,7 @@ export function CategoryCreateDialog() {
   function closeAndReset() {
     setIsOpen(false);
     setPreviewUrl(null);
-    reset();
+    reset(undefined, { keepFieldsRef: true });
   }
 
   async function onSubmit(values: CategoryCreateFormValues) {
