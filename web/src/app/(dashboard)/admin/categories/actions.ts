@@ -6,6 +6,7 @@ import type {
   ApiResponse,
   Category,
   CategoryCreateResult,
+  CategoryDeleteResult,
   CategoryUpdateResult,
 } from "@/types/category";
 
@@ -253,6 +254,70 @@ export async function updateCategoryAction(
   return {
     success: true,
     message: payload.message || "Category updated successfully.",
+    data: payload.data,
+  };
+}
+
+export async function deleteCategoryAction(
+  categoryId: string,
+): Promise<CategoryDeleteResult> {
+  await requiredRole("admin");
+  const token = await getToken();
+
+  if (typeof categoryId !== "string" || !categoryId.trim()) {
+    return { success: false, message: "Category details are invalid. Please try again." };
+  }
+
+  const id = categoryId.trim();
+  const apiBaseUrl = process.env.NEXT_PUBLIC_AUTH_URL?.trim();
+  if (!apiBaseUrl) {
+    return { success: false, message: "Category service is unavailable. Please try again." };
+  }
+
+  let endpoint: string;
+  try {
+    endpoint = new URL(
+      `/api/v1/admin/categories/${encodeURIComponent(id)}`,
+      apiBaseUrl,
+    ).toString();
+  } catch {
+    return { success: false, message: "Category service is unavailable. Please try again." };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+  } catch {
+    return { success: false, message: "Unable to reach the category service. Please try again." };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    return { success: false, message: "The category service returned an unexpected response." };
+  }
+
+  if (!response.ok || !isApiResponse(payload) || !payload.success) {
+    const message =
+      response.status < 500 && isApiResponse(payload) && !payload.success
+        ? payload.message
+        : "Unable to deactivate the category. Please try again.";
+    return { success: false, message };
+  }
+
+  if (!isCategory(payload.data)) {
+    return { success: false, message: "The category service returned an unexpected response." };
+  }
+
+  revalidatePath("/admin/categories");
+  return {
+    success: true,
+    message: payload.message || "Category deactivated successfully.",
     data: payload.data,
   };
 }

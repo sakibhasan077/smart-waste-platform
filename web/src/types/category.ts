@@ -39,3 +39,14 @@ export type CategoryUpdateResult =
       success: false;
       message: string;
     };
+
+export type CategoryDeleteResult =
+  | {
+      success: true;
+      message: string;
+      data: Category;
+    }
+  | {
+      success: false;
+      message: string;
+    };

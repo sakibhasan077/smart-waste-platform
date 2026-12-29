@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { getAdminCategories } from "@/lib/services/category-service";
 import { CategoryCreateDialog } from "./category-create-dialog";
+import { CategoryDeleteDialog } from "./category-delete-dialog";
 import { CategoryEditDialog } from "./category-edit-dialog";
 
 const priceFormatter = new Intl.NumberFormat("en-US", {
@@ -147,7 +148,12 @@ export default async function CategoryPage() {
                       </span>
                     </td>
                     <td className="whitespace-nowrap px-5 py-4 text-right sm:px-6">
-                      <CategoryEditDialog category={category} />
+                      <div className="flex items-center justify-end gap-2">
+                        <CategoryEditDialog category={category} />
+                        {category.isActive ? (
+                          <CategoryDeleteDialog category={category} />
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}
