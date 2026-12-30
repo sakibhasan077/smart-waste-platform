@@ -20,6 +20,16 @@ import {
   updateOperatorController,
 } from "../modules/operator/operator.controller.js";
 import { createOperatorRouter } from "../modules/operator/operator.routes.js";
+import {
+  createServiceAreaController,
+  getActiveServiceAreasController,
+  listServiceAreasController,
+  updateServiceAreaController,
+} from "../modules/service-area/service-area.controller.js";
+import {
+  createPublicServiceAreaRouter,
+  createServiceAreaRouter,
+} from "../modules/service-area/service-area.routes.js";
 const router = Router();
 
 router.use(
@@ -53,6 +63,24 @@ router.use(
     listOperators: listOperatorsController,
     getOperator: getOperatorController,
     updateOperator: updateOperatorController,
+  }),
+);
+
+router.use(
+  "/service-areas",
+  createPublicServiceAreaRouter({
+    getActiveServiceAreas: getActiveServiceAreasController,
+  }),
+);
+
+router.use(
+  "/admin/service-areas",
+  createServiceAreaRouter({
+    verifyToken,
+    verifyAdmin,
+    createServiceArea: createServiceAreaController,
+    listServiceAreas: listServiceAreasController,
+    updateServiceArea: updateServiceAreaController,
   }),
 );
 
