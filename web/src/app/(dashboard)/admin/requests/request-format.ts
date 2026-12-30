@@ -49,6 +49,15 @@ const createdDateFormatter = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
+const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Dhaka",
+  year: "numeric",
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export const formatBdt = (value: number): string => {
@@ -89,6 +98,24 @@ export const formatCreatedDate = (value: string | undefined): string => {
   }
 
   return createdDateFormatter.format(date);
+};
+
+export const formatRequestDateTime = (value: string | undefined): string => {
+  if (!value) {
+    return "—";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+
+  return dateTimeFormatter.format(date);
+};
+
+export const formatLineSubtotal = (value: string): string => {
+  const trimmed = value.trim();
+  return trimmed ? `BDT ${trimmed}` : "—";
 };
 
 export const getTimeSlotLabel = (slot: RequestTimeSlot): string =>

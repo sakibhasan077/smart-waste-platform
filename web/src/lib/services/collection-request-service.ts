@@ -22,6 +22,15 @@ import {
 
 const DECIMAL_STRING_PATTERN = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
+const isSecureImageUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+};
+
 export const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -101,7 +110,9 @@ export const isCollectionRequestItem = (
   DECIMAL_STRING_PATTERN.test(value.lineSubtotal.trim()) &&
   isOptionalString(value.description) &&
   isOptionalString(value.imageId) &&
-  isOptionalString(value.imageUrl);
+  (value.imageUrl === undefined ||
+    (typeof value.imageUrl === "string" &&
+      isSecureImageUrl(value.imageUrl.trim())));
 
 const isCustomerSnapshot = (value: unknown): value is CustomerSnapshot =>
   isRecord(value) &&
@@ -239,6 +250,13 @@ export class CollectionRequestApiError extends Error {
   }
 }
 
+export class CollectionRequestNotFoundError extends Error {
+  constructor(message = "Collection request not found") {
+    super(message);
+    this.name = "CollectionRequestNotFoundError";
+  }
+}
+
 export const getAdminCollectionRequests = async (
   params: CollectionRequestAdminListParams = {},
 ): Promise<CollectionRequestAdminListResult> => {
@@ -287,6 +305,60 @@ export const getAdminCollectionRequests = async (
   }
 
   if (!isCollectionRequestAdminListResult(payload.data)) {
+    throw new CollectionRequestApiError(
+      response.status,
+      "The collection request service returned an unexpected response.",
+    );
+  }
+
+  return payload.data;
+};
+
+export const getAdminCollectionRequest = async (
+  requestId: string,
+): Promise<CollectionRequest> => {
+  const id = requestId.trim();
+  if (!id) {
+    throw new CollectionRequestNotFoundError();
+  }
+
+  const response = await getFetch(
+    buildCollectionRequestApiUrl(
+      `/api/v1/admin/collection-requests/${encodeURIComponent(id)}`,
+    ),
+  );
+
+  if (response.status === 400 || response.status === 404) {
+    let message = "Collection request not found";
+    try {
+      message =
+        readCollectionRequestApiError(await response.json()).message ?? message;
+    } catch {
+      // Non-JSON 400/404 responses still indicate an invalid or missing request.
+    }
+    throw new CollectionRequestNotFoundError(message);
+  }
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new CollectionRequestApiError(
+      response.status,
+      "Unable to load the collection request. Please try again.",
+    );
+  }
+
+  if (!response.ok || !isCollectionRequestApiResponse(payload) || !payload.success) {
+    const apiError = readCollectionRequestApiError(payload);
+    throw new CollectionRequestApiError(
+      response.status,
+      apiError.message ??
+        "Unable to load the collection request. Please try again.",
+    );
+  }
+
+  if (!isCollectionRequest(payload.data)) {
     throw new CollectionRequestApiError(
       response.status,
       "The collection request service returned an unexpected response.",
