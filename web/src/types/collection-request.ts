@@ -100,6 +100,42 @@ export interface CollectionRequest {
   updatedAt?: string;
 }
 
+export interface CollectionRequestAdminSummary {
+  _id: string;
+  requestNumber: string;
+  customerSnapshot: CustomerSnapshot;
+  serviceAreaSnapshot: ServiceAreaSnapshot;
+  preferredPickupDate: string;
+  preferredTimeSlot: RequestTimeSlot;
+  requestStatus: RequestStatus;
+  paymentStatus: PaymentStatus;
+  estimatedFee: number;
+  currency: "BDT";
+  itemCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionRequestPagination {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface CollectionRequestAdminListResult {
+  requests: CollectionRequestAdminSummary[];
+  pagination: CollectionRequestPagination;
+}
+
+export interface CollectionRequestAdminListParams {
+  page?: number;
+  limit?: number;
+  search?: string;
+  requestStatus?: RequestStatus;
+  paymentStatus?: PaymentStatus;
+}
+
 export interface UploadedWasteImage {
   imageId: string;
   url: string;

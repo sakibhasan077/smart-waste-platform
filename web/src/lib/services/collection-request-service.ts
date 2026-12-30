@@ -1,12 +1,17 @@
 import "server-only";
 
+import { getFetch } from "@/lib/core/server-session";
 import {
   PAYMENT_STATUSES,
   REQUEST_STATUSES,
   REQUEST_TIME_SLOTS,
   type CollectionRequest,
+  type CollectionRequestAdminListParams,
+  type CollectionRequestAdminListResult,
+  type CollectionRequestAdminSummary,
   type CollectionRequestApiResponse,
   type CollectionRequestItem,
+  type CollectionRequestPagination,
   type CollectionRequestPreview,
   type CustomerSnapshot,
   type PaymentStatus,
@@ -158,15 +163,135 @@ export const isCollectionRequest = (
   isOptionalString(value.createdAt) &&
   isOptionalString(value.updatedAt);
 
-export const buildCollectionRequestApiUrl = (path: string): string => {
+export const isCollectionRequestAdminSummary = (
+  value: unknown,
+): value is CollectionRequestAdminSummary =>
+  isRecord(value) &&
+  isNonEmptyString(value._id) &&
+  isNonEmptyString(value.requestNumber) &&
+  isCustomerSnapshot(value.customerSnapshot) &&
+  isServiceAreaSnapshot(value.serviceAreaSnapshot) &&
+  isNonEmptyString(value.preferredPickupDate) &&
+  isTimeSlot(value.preferredTimeSlot) &&
+  isRequestStatus(value.requestStatus) &&
+  isPaymentStatus(value.paymentStatus) &&
+  isFiniteNumber(value.estimatedFee) &&
+  value.estimatedFee >= 0 &&
+  value.currency === "BDT" &&
+  typeof value.itemCount === "number" &&
+  Number.isSafeInteger(value.itemCount) &&
+  value.itemCount >= 0 &&
+  isOptionalString(value.createdAt) &&
+  isOptionalString(value.updatedAt);
+
+const isCollectionRequestPagination = (
+  value: unknown,
+): value is CollectionRequestPagination =>
+  isRecord(value) &&
+  typeof value.page === "number" &&
+  Number.isSafeInteger(value.page) &&
+  value.page >= 1 &&
+  typeof value.limit === "number" &&
+  Number.isSafeInteger(value.limit) &&
+  value.limit >= 1 &&
+  typeof value.total === "number" &&
+  Number.isSafeInteger(value.total) &&
+  value.total >= 0 &&
+  typeof value.totalPages === "number" &&
+  Number.isSafeInteger(value.totalPages) &&
+  value.totalPages >= 0;
+
+export const isCollectionRequestAdminListResult = (
+  value: unknown,
+): value is CollectionRequestAdminListResult =>
+  isRecord(value) &&
+  Array.isArray(value.requests) &&
+  value.requests.every(isCollectionRequestAdminSummary) &&
+  isCollectionRequestPagination(value.pagination);
+
+export const buildCollectionRequestApiUrl = (
+  path: string,
+  query?: URLSearchParams,
+): string => {
   const apiBaseUrl = process.env.NEXT_PUBLIC_AUTH_URL?.trim();
   if (!apiBaseUrl) {
     throw new Error("Collection request API is not configured.");
   }
 
   try {
-    return new URL(path, apiBaseUrl).toString();
+    const url = new URL(path, apiBaseUrl);
+    query?.forEach((value, key) => {
+      url.searchParams.append(key, value);
+    });
+    return url.toString();
   } catch {
     throw new Error("Collection request API is not configured.");
   }
+};
+
+export class CollectionRequestApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "CollectionRequestApiError";
+    this.status = status;
+  }
+}
+
+export const getAdminCollectionRequests = async (
+  params: CollectionRequestAdminListParams = {},
+): Promise<CollectionRequestAdminListResult> => {
+  const query = new URLSearchParams();
+  if (params.page !== undefined) {
+    query.set("page", String(params.page));
+  }
+  if (params.limit !== undefined) {
+    query.set("limit", String(params.limit));
+  }
+  const search = params.search?.trim();
+  if (search) {
+    query.set("search", search);
+  }
+  if (params.requestStatus) {
+    query.set("requestStatus", params.requestStatus);
+  }
+  if (params.paymentStatus) {
+    query.set("paymentStatus", params.paymentStatus);
+  }
+
+  const response = await getFetch(
+    buildCollectionRequestApiUrl("/api/v1/admin/collection-requests", query),
+  );
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new CollectionRequestApiError(
+      response.status,
+      "Unable to load collection requests. Please try again.",
+    );
+  }
+
+  if (
+    !response.ok ||
+    !isCollectionRequestApiResponse(payload) ||
+    !payload.success
+  ) {
+    const apiError = readCollectionRequestApiError(payload);
+    throw new CollectionRequestApiError(
+      response.status,
+      apiError.message ?? "Unable to load collection requests. Please try again.",
+    );
+  }
+
+  if (!isCollectionRequestAdminListResult(payload.data)) {
+    throw new CollectionRequestApiError(
+      response.status,
+      "The collection request service returned an unexpected response.",
+    );
+  }
+
+  return payload.data;
 };
