@@ -1,0 +1,97 @@
+import type {
+  CollectionRequestAdminSummary,
+  CollectionRequestItemResponse,
+  CollectionRequestRecord,
+  CollectionRequestResponse,
+} from "./collection-request.interface.js";
+
+const toIsoString = (
+  value: Date | string | undefined,
+): string | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+};
+
+const toItemResponse = (
+  item: CollectionRequestRecord["items"][number],
+): CollectionRequestItemResponse => ({
+  categoryId: String(item.categoryId),
+  categoryName: item.categoryName,
+  pricePerKg: item.pricePerKg,
+  estimatedWeight: item.estimatedWeight,
+  lineSubtotal: item.lineSubtotal,
+  ...(item.description !== undefined ? { description: item.description } : {}),
+  ...(item.imageId !== undefined ? { imageId: String(item.imageId) } : {}),
+  ...(item.imageUrl !== undefined ? { imageUrl: item.imageUrl } : {}),
+});
+
+export const toCollectionRequestResponse = (
+  record: CollectionRequestRecord,
+): CollectionRequestResponse => {
+  const createdAt = toIsoString(record.createdAt);
+  const updatedAt = toIsoString(record.updatedAt);
+  return {
+    _id: String(record._id),
+    requestNumber: record.requestNumber,
+    customerId: record.customerId,
+    customerSnapshot: {
+      name: record.customerSnapshot.name,
+      email: record.customerSnapshot.email,
+      ...(record.customerSnapshot.phoneNumber
+        ? { phoneNumber: record.customerSnapshot.phoneNumber }
+        : {}),
+    },
+    serviceAreaId: String(record.serviceAreaId),
+    serviceAreaSnapshot: {
+      name: record.serviceAreaSnapshot.name,
+      cityOrDistrict: record.serviceAreaSnapshot.cityOrDistrict,
+    },
+    items: record.items.map(toItemResponse),
+    pickupAddress: record.pickupAddress,
+    preferredPickupDate: record.preferredPickupDate,
+    preferredTimeSlot: record.preferredTimeSlot,
+    ...(record.additionalInstructions !== undefined
+      ? { additionalInstructions: record.additionalInstructions }
+      : {}),
+    requestStatus: record.requestStatus,
+    paymentStatus: record.paymentStatus,
+    estimatedFee: record.estimatedFee,
+    currency: record.currency,
+    ...(createdAt ? { createdAt } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+};
+
+export const toAdminRequestSummary = (
+  record: CollectionRequestRecord,
+): CollectionRequestAdminSummary => {
+  const createdAt = toIsoString(record.createdAt);
+  const updatedAt = toIsoString(record.updatedAt);
+  return {
+    _id: String(record._id),
+    requestNumber: record.requestNumber,
+    customerSnapshot: {
+      name: record.customerSnapshot.name,
+      email: record.customerSnapshot.email,
+      ...(record.customerSnapshot.phoneNumber
+        ? { phoneNumber: record.customerSnapshot.phoneNumber }
+        : {}),
+    },
+    serviceAreaSnapshot: {
+      name: record.serviceAreaSnapshot.name,
+      cityOrDistrict: record.serviceAreaSnapshot.cityOrDistrict,
+    },
+    preferredPickupDate: record.preferredPickupDate,
+    preferredTimeSlot: record.preferredTimeSlot,
+    requestStatus: record.requestStatus,
+    paymentStatus: record.paymentStatus,
+    estimatedFee: record.estimatedFee,
+    currency: record.currency,
+    itemCount: record.items.length,
+    ...(createdAt ? { createdAt } : {}),
+    ...(updatedAt ? { updatedAt } : {}),
+  };
+};

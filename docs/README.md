@@ -10,7 +10,7 @@ This directory is the home for the project's architecture and delivery documenta
 - [`03-database/`](./03-database/) — database design documentation.
 - [`04-api/`](./04-api/) — API documentation.
 - [`05-ui-ux/`](./05-ui-ux/) — interface and experience documentation.
-- [`06-implementation/`](./06-implementation/) — implementation planning and notes.
+- [`06-implementation/`](./06-implementation/) — implementation planning and notes, including the [collection request idempotency recovery runbook](./06-implementation/COLLECTION-REQUEST-RECOVERY.md).
 - [`07-testing/`](./07-testing/) — testing documentation.
 - [`08-deployment/`](./08-deployment/) — deployment and operations documentation.
 - [`09-agent-coordination/`](./09-agent-coordination/) — coordination notes and work allocation.

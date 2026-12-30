@@ -1,6 +1,21 @@
 import { Router } from "express";
-import { verifyAdmin, verifyToken } from "../middleware/auth-guards.js";
+import {
+  verifyAdmin,
+  verifyCustomer,
+  verifyToken,
+} from "../middleware/auth-guards.js";
 import { imageUpload, optionalImageUpload } from "../middleware/image-upload.js";
+import {
+  createCollectionRequestController,
+  getAdminCollectionRequestController,
+  listAdminCollectionRequestsController,
+  previewCollectionRequestController,
+  uploadCollectionRequestImageController,
+} from "../modules/collection-request/collection-request.controller.js";
+import {
+  createAdminCollectionRequestRouter,
+  createCollectionRequestRouter,
+} from "../modules/collection-request/collection-request.routes.js";
 import {
   createCategoryController,
   deleteCategoryController,
@@ -81,6 +96,28 @@ router.use(
     createServiceArea: createServiceAreaController,
     listServiceAreas: listServiceAreasController,
     updateServiceArea: updateServiceAreaController,
+  }),
+);
+
+router.use(
+  "/collection-requests",
+  createCollectionRequestRouter({
+    verifyToken,
+    verifyCustomer,
+    imageUpload,
+    previewRequest: previewCollectionRequestController,
+    uploadImage: uploadCollectionRequestImageController,
+    createRequest: createCollectionRequestController,
+  }),
+);
+
+router.use(
+  "/admin/collection-requests",
+  createAdminCollectionRequestRouter({
+    verifyToken,
+    verifyAdmin,
+    listRequests: listAdminCollectionRequestsController,
+    getRequest: getAdminCollectionRequestController,
   }),
 );
 

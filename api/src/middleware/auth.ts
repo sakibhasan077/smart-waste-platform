@@ -7,6 +7,10 @@ export type UserRole = "admin" | "operator" | "customer";
 export interface AuthenticatedUser {
   id: string;
   role: UserRole;
+  /** Verified Better Auth profile fields, present only when the session provides them. */
+  name?: string;
+  email?: string;
+  phoneNumber?: string;
 }
 
 interface BetterAuthSession {
@@ -14,6 +18,9 @@ interface BetterAuthSession {
     id: string;
     role?: unknown;
     banned?: unknown;
+    name?: unknown;
+    email?: unknown;
+    phoneNumber?: unknown;
   };
 }
 
@@ -41,7 +48,9 @@ export const createAuthMiddleware = (auth: BetterAuthInstance) => {
   const verifyToken: RequestHandler = catchAsync(async (req, _res, next) => {
     const authorization = req.get("authorization");
     if (!authorization || !/^Bearer\s+\S+$/i.test(authorization)) {
-      throw new AppError(401, "Authentication required");
+      throw new AppError(401, "Authentication required", {
+        code: "AUTH_REQUIRED",
+      });
     }
 
     let session: BetterAuthSession | null;
@@ -53,15 +62,21 @@ export const createAuthMiddleware = (auth: BetterAuthInstance) => {
     } catch (error) {
       const errorName = error instanceof Error ? error.name : "UnknownError";
       console.error("Better Auth session verification failed", { errorName });
-      throw new AppError(503, "Session verification unavailable");
+      throw new AppError(503, "Session verification unavailable", {
+        code: "AUTH_UNAVAILABLE",
+      });
     }
 
     if (!session) {
-      throw new AppError(401, "Authentication required");
+      throw new AppError(401, "Authentication required", {
+        code: "AUTH_REQUIRED",
+      });
     }
 
     if (session.user.banned === true) {
-      throw new AppError(403, "Account is deactivated");
+      throw new AppError(403, "Account is deactivated", {
+        code: "ACCOUNT_DEACTIVATED",
+      });
     }
 
     if (
@@ -69,23 +84,37 @@ export const createAuthMiddleware = (auth: BetterAuthInstance) => {
       !session.user.id ||
       !isUserRole(session.user.role)
     ) {
-      throw new AppError(403, "A valid account role is required");
+      throw new AppError(403, "A valid account role is required", {
+        code: "FORBIDDEN",
+      });
     }
+
+    const name =
+      typeof session.user.name === "string" ? session.user.name.trim() : "";
+    const email =
+      typeof session.user.email === "string" ? session.user.email.trim() : "";
+    const phoneNumber =
+      typeof session.user.phoneNumber === "string"
+        ? session.user.phoneNumber.trim()
+        : "";
 
     req.user = {
       id: session.user.id,
       role: session.user.role,
+      ...(name ? { name } : {}),
+      ...(email ? { email } : {}),
+      ...(phoneNumber ? { phoneNumber } : {}),
     };
     next();
   });
 
   const verifyRole = (role: UserRole): RequestHandler => (req, _res, next) => {
     if (!req.user) {
-      return next(new AppError(401, "Authentication required"));
+      return next(new AppError(401, "Authentication required", { code: "AUTH_REQUIRED" }));
     }
 
     if (req.user.role !== role) {
-      return next(new AppError(403, "Insufficient permissions"));
+      return next(new AppError(403, "Insufficient permissions", { code: "FORBIDDEN" }));
     }
 
     next();

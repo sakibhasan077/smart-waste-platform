@@ -14,9 +14,23 @@ const globalErrorHandler: ErrorRequestHandler = (err, req, res, next) => {
   if (statusCode === 500) {
     console.error(err);
   }
-  res.status(statusCode).json({
+  const body: {
+    success: false;
+    message: string;
+    code?: string;
+    details?: unknown;
+  } = {
     success: false,
     message,
-  });
+  };
+  if (err instanceof AppError) {
+    if (err.code !== undefined) {
+      body.code = err.code;
+    }
+    if (err.details !== undefined) {
+      body.details = err.details;
+    }
+  }
+  res.status(statusCode).json(body);
 };
 export default globalErrorHandler;
