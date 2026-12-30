@@ -10,6 +10,13 @@ export interface ServiceArea {
   updatedAt?: string;
 }
 
+export interface PublicServiceArea {
+  _id: string;
+  name: string;
+  cityOrDistrict: string;
+  description: string;
+}
+
 export interface ServiceAreaPagination {
   page: number;
   limit: number;
