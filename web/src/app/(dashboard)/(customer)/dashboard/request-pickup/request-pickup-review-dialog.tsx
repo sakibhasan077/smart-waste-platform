@@ -21,6 +21,7 @@ interface RequestPickupReviewDialogProps {
   errorMessage: string | null;
   isRetryable: boolean;
   needsFreshReview: boolean;
+  isSubmissionLocked: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }
@@ -32,6 +33,7 @@ export function RequestPickupReviewDialog({
   errorMessage,
   isRetryable,
   needsFreshReview,
+  isSubmissionLocked,
   onClose,
   onConfirm,
 }: RequestPickupReviewDialogProps) {
@@ -56,10 +58,16 @@ export function RequestPickupReviewDialog({
       className="m-auto max-h-[min(92dvh,900px)] w-[min(94vw,760px)] overflow-y-auto rounded-2xl border border-border bg-card p-0 text-foreground shadow-2xl backdrop:bg-foreground/35"
       onCancel={(event) => {
         event.preventDefault();
-        if (!isSubmitting) onClose();
+        if (!isSubmitting && !isSubmissionLocked) onClose();
       }}
       onClick={(event) => {
-        if (event.target === dialogRef.current && !isSubmitting) onClose();
+        if (
+          event.target === dialogRef.current &&
+          !isSubmitting &&
+          !isSubmissionLocked
+        ) {
+          onClose();
+        }
       }}
     >
       <div className="flex items-start justify-between gap-4 border-b border-border/70 px-5 py-4 sm:px-6">
@@ -86,7 +94,7 @@ export function RequestPickupReviewDialog({
           size="icon"
           aria-label="Close review and return to editing"
           onClick={onClose}
-          disabled={isSubmitting}
+          disabled={isSubmitting || isSubmissionLocked}
         >
           <X aria-hidden="true" />
         </Button>
@@ -120,7 +128,9 @@ export function RequestPickupReviewDialog({
               <p>{errorMessage}</p>
               {isRetryable && !needsFreshReview ? (
                 <p className="mt-1 text-xs text-muted-foreground">
-                  Your submission key is preserved, so it is safe to try again.
+                  {isSubmissionLocked
+                    ? "Retry with the same request details to confirm whether it was received. Editing is locked until this submission is resolved."
+                    : "Your submission key is preserved, so it is safe to try again."}
                 </p>
               ) : null}
               {needsFreshReview ? (
@@ -267,7 +277,7 @@ export function RequestPickupReviewDialog({
             type="button"
             variant="outline"
             onClick={onClose}
-            disabled={isSubmitting}
+            disabled={isSubmitting || isSubmissionLocked}
           >
             Back to edit
           </Button>

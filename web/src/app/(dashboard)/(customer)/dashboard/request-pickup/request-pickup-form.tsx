@@ -23,6 +23,7 @@ import type { PublicCategory } from "@/types/category";
 import type { PublicServiceArea } from "@/types/service-area";
 import type {
   CollectionRequest,
+  CollectionRequestInput,
   CollectionRequestPreview,
 } from "@/types/collection-request";
 import {
@@ -59,6 +60,40 @@ const CATALOG_CONFLICT_CODES = new Set([
   "SERVICE_AREA_NOT_FOUND",
   "SERVICE_AREA_INACTIVE",
 ]);
+
+/**
+ * Create failures where the backend definitively rejected the attempt before
+ * committing a request. Any other failure (network/timeout, unexpected
+ * response, 5xx, REQUEST_IN_PROGRESS, or an unknown code) is ambiguous and
+ * must keep the exact idempotency key and payload paired for replay.
+ */
+const DEFINITIVE_CREATE_FAILURE_CODES = new Set([
+  "VALIDATION_ERROR",
+  "REVIEW_TOKEN_INVALID",
+  "REVIEW_EXPIRED",
+  "REVIEW_STALE",
+  "AUTH_REQUIRED",
+  "FORBIDDEN",
+  "CUSTOMER_PROFILE_INCOMPLETE",
+  "ACCOUNT_DEACTIVATED",
+  "CATEGORY_NOT_FOUND",
+  "CATEGORY_INACTIVE",
+  "SERVICE_AREA_NOT_FOUND",
+  "SERVICE_AREA_INACTIVE",
+  "IMAGE_INVALID",
+  "IMAGE_UNAVAILABLE",
+  "IDEMPOTENCY_KEY_REQUIRED",
+  "IDEMPOTENCY_CONFLICT",
+]);
+
+const isAmbiguousCreateFailure = (code: string | undefined): boolean =>
+  !code || !DEFINITIVE_CREATE_FAILURE_CODES.has(code);
+
+interface SubmissionAttempt {
+  idempotencyKey: string;
+  request: CollectionRequestInput;
+  reviewToken: string;
+}
 
 const createEmptyFormValues = (): RequestPickupFormValues => ({
   items: [],
@@ -154,6 +189,7 @@ export function RequestPickupForm({
   const [dialogError, setDialogError] = useState<string | null>(null);
   const [dialogRetryable, setDialogRetryable] = useState(false);
   const [dialogNeedsFreshReview, setDialogNeedsFreshReview] = useState(false);
+  const [hasUnresolvedSubmission, setHasUnresolvedSubmission] = useState(false);
   const [submittedRequest, setSubmittedRequest] =
     useState<CollectionRequest | null>(null);
 
@@ -161,7 +197,8 @@ export function RequestPickupForm({
   const uploadCacheRef = useRef(
     new Map<string, { file: File; imageId: string }>(),
   );
-  const idempotencyKeyRef = useRef<string | null>(null);
+  const submissionAttemptRef = useRef<SubmissionAttempt | null>(null);
+  const unresolvedSubmissionRef = useRef(false);
   const submitLockRef = useRef(false);
   const previousStepRef = useRef(step);
 
@@ -182,6 +219,32 @@ export function RequestPickupForm({
     reValidateMode: "onChange",
     defaultValues: createEmptyFormValues(),
   });
+
+  function setSubmissionUnresolved(unresolved: boolean) {
+    unresolvedSubmissionRef.current = unresolved;
+    setHasUnresolvedSubmission(unresolved);
+  }
+
+  function clearSubmissionAttempt() {
+    submissionAttemptRef.current = null;
+    setSubmissionUnresolved(false);
+  }
+
+  function getOrCreateSubmissionAttempt(
+    currentPreview: CollectionRequestPreview,
+  ): SubmissionAttempt {
+    if (submissionAttemptRef.current) {
+      return submissionAttemptRef.current;
+    }
+
+    const attempt: SubmissionAttempt = {
+      idempotencyKey: createSubmissionKey(),
+      request: buildCollectionRequestInputFromPreview(currentPreview),
+      reviewToken: currentPreview.reviewToken,
+    };
+    submissionAttemptRef.current = attempt;
+    return attempt;
+  }
 
   const watchedItems = useWatch({ control, name: "items" }) ?? [];
   const watchedServiceAreaId = useWatch({ control, name: "serviceAreaId" });
@@ -239,6 +302,7 @@ export function RequestPickupForm({
   }
 
   function removeItem(index: number) {
+    if (unresolvedSubmissionRef.current) return;
     const current = getValues("items");
     const removedItem = current[index];
     if (removedItem) {
@@ -253,7 +317,7 @@ export function RequestPickupForm({
   }
 
   function toggleCategory(categoryId: string) {
-    if (isPreparing || isSubmitting) return;
+    if (isPreparing || isSubmitting || unresolvedSubmissionRef.current) return;
 
     const current = getValues("items");
     const existingIndex = current.findIndex(
@@ -333,7 +397,7 @@ export function RequestPickupForm({
 
   function handleFormSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isPreparing || isSubmitting) return;
+    if (isPreparing || isSubmitting || unresolvedSubmissionRef.current) return;
 
     if (step === 0) {
       continueFromCategories();
@@ -360,13 +424,20 @@ export function RequestPickupForm({
   }
 
   function handleBack() {
-    if (isPreparing || isSubmitting || step === 0) return;
+    if (
+      isPreparing ||
+      isSubmitting ||
+      unresolvedSubmissionRef.current ||
+      step === 0
+    ) {
+      return;
+    }
     setFormError(null);
     setStep((currentStep) => Math.max(0, currentStep - 1));
   }
 
   async function prepareReview(values: RequestPickupFormValues) {
-    if (isPreparing || isSubmitting) return;
+    if (isPreparing || isSubmitting || unresolvedSubmissionRef.current) return;
 
     if (pruneUnavailableItems()) {
       setStep(getValues("items").length === 0 ? 0 : 1);
@@ -477,7 +548,7 @@ export function RequestPickupForm({
         return;
       }
 
-      idempotencyKeyRef.current = createSubmissionKey();
+      clearSubmissionAttempt();
       setPreview(previewResult.data);
       setDialogError(null);
       setDialogRetryable(false);
@@ -499,9 +570,10 @@ export function RequestPickupForm({
     targetStep: number,
     errorMessage: string | null,
   ) {
+    if (unresolvedSubmissionRef.current) return;
     setIsReviewOpen(false);
     setPreview(null);
-    idempotencyKeyRef.current = null;
+    clearSubmissionAttempt();
     setDialogError(null);
     setDialogRetryable(false);
     setDialogNeedsFreshReview(false);
@@ -519,6 +591,7 @@ export function RequestPickupForm({
       code === "REVIEW_TOKEN_INVALID" ||
       code === "IDEMPOTENCY_CONFLICT"
     ) {
+      clearSubmissionAttempt();
       setDialogError(message);
       setDialogRetryable(false);
       setDialogNeedsFreshReview(true);
@@ -557,11 +630,12 @@ export function RequestPickupForm({
   }
 
   async function refreshReview(currentPreview: CollectionRequestPreview) {
+    if (unresolvedSubmissionRef.current) return;
     const result = await previewCollectionRequestAction(
       buildCollectionRequestInputFromPreview(currentPreview),
     );
     if (result.success) {
-      idempotencyKeyRef.current = createSubmissionKey();
+      clearSubmissionAttempt();
       setPreview(result.data);
       setDialogError(null);
       setDialogRetryable(false);
@@ -602,7 +676,7 @@ export function RequestPickupForm({
   }
 
   function closeReview() {
-    if (isSubmitting || isPreparing) return;
+    if (isSubmitting || isPreparing || unresolvedSubmissionRef.current) return;
     leaveReviewForEditing(2, null);
   }
 
@@ -612,6 +686,7 @@ export function RequestPickupForm({
     if (!currentPreview) return;
 
     if (dialogNeedsFreshReview) {
+      if (unresolvedSubmissionRef.current) return;
       submitLockRef.current = true;
       setIsSubmitting(true);
       setDialogError(null);
@@ -630,25 +705,30 @@ export function RequestPickupForm({
       return;
     }
 
-    const expiresAt = new Date(currentPreview.reviewExpiresAt).getTime();
-    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    const retryingUnresolved = unresolvedSubmissionRef.current;
+    if (retryingUnresolved && !submissionAttemptRef.current) {
       setDialogError(
-        "This pricing review has expired. Refresh the review to get current pricing before submitting.",
+        "Unable to confirm your previous submission. Retry to check whether it was received.",
       );
-      setDialogRetryable(false);
-      setDialogNeedsFreshReview(true);
+      setDialogRetryable(true);
+      setDialogNeedsFreshReview(false);
       return;
     }
 
-    const idempotencyKey = idempotencyKeyRef.current;
-    if (!idempotencyKey) {
-      setDialogError(
-        "This review is missing a submission key. Refresh the review before submitting.",
-      );
-      setDialogRetryable(false);
-      setDialogNeedsFreshReview(true);
-      return;
+    if (!retryingUnresolved) {
+      const expiresAt = new Date(currentPreview.reviewExpiresAt).getTime();
+      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+        clearSubmissionAttempt();
+        setDialogError(
+          "This pricing review has expired. Refresh the review to get current pricing before submitting.",
+        );
+        setDialogRetryable(false);
+        setDialogNeedsFreshReview(true);
+        return;
+      }
     }
+
+    const attempt = getOrCreateSubmissionAttempt(currentPreview);
 
     submitLockRef.current = true;
     setIsSubmitting(true);
@@ -656,9 +736,9 @@ export function RequestPickupForm({
 
     try {
       const result = await createCollectionRequestAction({
-        request: buildCollectionRequestInputFromPreview(currentPreview),
-        reviewToken: currentPreview.reviewToken,
-        idempotencyKey,
+        request: attempt.request,
+        reviewToken: attempt.reviewToken,
+        idempotencyKey: attempt.idempotencyKey,
       });
 
       if (result.success) {
@@ -669,7 +749,7 @@ export function RequestPickupForm({
         );
         setIsReviewOpen(false);
         setPreview(null);
-        idempotencyKeyRef.current = null;
+        clearSubmissionAttempt();
         setDialogError(null);
         setDialogRetryable(false);
         setDialogNeedsFreshReview(false);
@@ -678,10 +758,20 @@ export function RequestPickupForm({
         return;
       }
 
+      if (isAmbiguousCreateFailure(result.code)) {
+        setSubmissionUnresolved(true);
+        setDialogError(result.message);
+        setDialogRetryable(true);
+        setDialogNeedsFreshReview(false);
+        return;
+      }
+
+      setSubmissionUnresolved(false);
       handleDialogFailure(result.code, result.message);
     } catch {
+      setSubmissionUnresolved(true);
       setDialogError(
-        "Unable to submit your request. Check your connection and try again. Your submission key was preserved.",
+        "We could not confirm whether your request was received. Retry to check the original submission before editing.",
       );
       setDialogRetryable(true);
       setDialogNeedsFreshReview(false);
@@ -693,7 +783,7 @@ export function RequestPickupForm({
 
   function handleStartAnother() {
     uploadCacheRef.current.clear();
-    idempotencyKeyRef.current = null;
+    clearSubmissionAttempt();
     submitLockRef.current = false;
     reset(createEmptyFormValues());
     setSubmittedRequest(null);
@@ -922,7 +1012,9 @@ export function RequestPickupForm({
                 type="button"
                 variant="outline"
                 onClick={handleBack}
-                disabled={isPreparing || isSubmitting}
+                disabled={
+                  isPreparing || isSubmitting || hasUnresolvedSubmission
+                }
                 className="h-11 gap-2 rounded-xl px-4"
               >
                 <ArrowLeft aria-hidden="true" />
@@ -944,7 +1036,9 @@ export function RequestPickupForm({
               ) : null}
               <Button
                 type="submit"
-                disabled={isPreparing || isSubmitting}
+                disabled={
+                  isPreparing || isSubmitting || hasUnresolvedSubmission
+                }
                 aria-busy={isPreparing}
                 className="h-11 gap-2 rounded-xl px-5"
               >
@@ -973,6 +1067,7 @@ export function RequestPickupForm({
           errorMessage={dialogError}
           isRetryable={dialogRetryable}
           needsFreshReview={dialogNeedsFreshReview}
+          isSubmissionLocked={hasUnresolvedSubmission}
           onClose={closeReview}
           onConfirm={() => {
             void handleConfirmReview();
