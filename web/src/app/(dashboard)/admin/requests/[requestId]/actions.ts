@@ -284,6 +284,145 @@ export async function rejectCollectionRequestAction(
   };
 }
 
+export type ReassignOperatorResult =
+  | { success: true; message: string }
+  | { success: false; message: string; code?: string; status?: number };
+
+export async function reassignCollectionRequestAction(
+  requestId: string,
+  operatorId: string,
+  reason: string,
+): Promise<ReassignOperatorResult> {
+  await requiredRole("admin");
+
+  const id = typeof requestId === "string" ? requestId.trim() : "";
+  const selectedOperatorId =
+    typeof operatorId === "string" ? operatorId.trim() : "";
+  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+
+  if (!id) {
+    return {
+      success: false,
+      message: "Request details are invalid. Please refresh and try again.",
+    };
+  }
+  if (!selectedOperatorId) {
+    return {
+      success: false,
+      message: "Select a different active Operator before confirming reassignment.",
+    };
+  }
+  if (!trimmedReason) {
+    return { success: false, message: "Reassignment reason is required." };
+  }
+  if (trimmedReason.length > 500) {
+    return {
+      success: false,
+      message: "Reassignment reason must be at most 500 characters.",
+    };
+  }
+
+  const token = await getToken();
+
+  let endpoint: string;
+  try {
+    endpoint = buildCollectionRequestApiUrl(
+      `/api/v1/admin/collection-requests/${encodeURIComponent(id)}/reassign`,
+    );
+  } catch {
+    return {
+      success: false,
+      message: "Collection request service is unavailable. Please try again.",
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ operatorId: selectedOperatorId, reason: trimmedReason }),
+      cache: "no-store",
+    });
+  } catch {
+    return {
+      success: false,
+      message: "Unable to reach the collection request service. Please try again.",
+    };
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (response.ok && isCollectionRequestApiResponse(payload) && payload.success) {
+    revalidatePath("/admin/requests");
+    revalidatePath(`/admin/requests/${id}`);
+    return {
+      success: true,
+      message: payload.message || "Collection request reassigned successfully.",
+    };
+  }
+
+  const apiError = readCollectionRequestApiError(payload);
+  const code = apiError.code;
+  const status = response.status;
+
+  if (status === 409) {
+    const message =
+      code === "OPERATOR_INACTIVE"
+        ? "The selected Operator is no longer active. Refresh and choose an active Operator."
+        : apiError.message ||
+          "This request changed before it could be reassigned. Refresh and review the latest state before trying again.";
+    return { success: false, status, code, message };
+  }
+
+  if (status === 400 || status === 404) {
+    const message =
+      code === "OPERATOR_NOT_FOUND"
+        ? "The selected Operator could not be found. Refresh and choose an active Operator."
+        : apiError.message ||
+          (status === 404
+            ? "The collection request or Operator could not be found. Refresh and try again."
+            : "The reassignment request was invalid. Refresh and try again.");
+    return {
+      success: false,
+      status,
+      code,
+      message,
+    };
+  }
+
+  if (status === 503) {
+    return {
+      success: false,
+      status,
+      code,
+      message:
+        apiError.message ||
+        "Operator verification is temporarily unavailable. Please try again in a moment.",
+    };
+  }
+
+  return {
+    success: false,
+    status,
+    code,
+    message: readErrorMessage(
+      payload,
+      status,
+      "Unable to reassign this request. Please try again.",
+      "You do not have permission to reassign collection requests.",
+    ),
+  };
+}
+
 export type ListActiveOperatorsResult =
   | { success: true; data: OperatorListResult }
   | { success: false; message: string; status?: number };

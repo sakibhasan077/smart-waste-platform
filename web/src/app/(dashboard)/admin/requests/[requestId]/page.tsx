@@ -37,6 +37,7 @@ import {
 import { RequestItemImage } from "./request-item-image";
 import { ApproveAssignOperator } from "./approve-assign-operator";
 import { RejectRequest } from "./reject-request";
+import { ReassignOperator } from "./reassign-operator";
 
 const loadCollectionRequest = async (
   requestId: string,
@@ -72,6 +73,11 @@ export default async function CollectionRequestDetailsPage({
   const updatedAt = formatRequestDateTime(request.updatedAt);
   const assignedOperatorId = request.operatorId ?? null;
   const canApproveAndAssign = request.requestStatus === "REQUESTED";
+  const canReassign =
+    (request.requestStatus === "APPROVED" ||
+      request.requestStatus === "SCHEDULED") &&
+    !request.collectionStartedAt &&
+    Boolean(assignedOperatorId);
   const assignmentHistory = request.assignmentHistory ?? [];
   const latestAssignment = assignmentHistory[assignmentHistory.length - 1];
 
@@ -118,6 +124,16 @@ export default async function CollectionRequestDetailsPage({
           <RejectRequest
             requestId={request._id}
             requestNumber={request.requestNumber}
+          />
+        </div>
+      ) : null}
+
+      {canReassign && assignedOperatorId ? (
+        <div className="max-w-3xl">
+          <ReassignOperator
+            requestId={request._id}
+            requestNumber={request.requestNumber}
+            currentOperatorId={assignedOperatorId}
           />
         </div>
       ) : null}
