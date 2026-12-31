@@ -1,4 +1,8 @@
-export type OperatorStatus = "active" | "banned";
+export type OperatorStatus =
+  | "active"
+  | "banned"
+  | "deactivating"
+  | "inactive";
 
 export interface OperatorUserRecord {
   id: string;
@@ -112,6 +116,12 @@ export interface OperatorAuthGateway {
     newPassword: string,
   ) => Promise<void>;
   revokeSessions: (headers: Headers, userId: string) => Promise<void>;
+  setBanned: (
+    headers: Headers,
+    userId: string,
+    banned: boolean,
+    reason?: string,
+  ) => Promise<OperatorUserRecord>;
 }
 
 export interface OperatorBetterAuthApi {
@@ -158,6 +168,14 @@ export interface OperatorBetterAuthApi {
     body: { userId: string; newPassword: string };
   }) => Promise<unknown>;
   revokeUserSessions: (options: {
+    headers: Headers;
+    body: { userId: string };
+  }) => Promise<unknown>;
+  banUser: (options: {
+    headers: Headers;
+    body: { userId: string; banReason: string };
+  }) => Promise<unknown>;
+  unbanUser: (options: {
     headers: Headers;
     body: { userId: string };
   }) => Promise<unknown>;

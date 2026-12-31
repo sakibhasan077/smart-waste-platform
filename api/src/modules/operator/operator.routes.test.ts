@@ -82,6 +82,7 @@ test("operator routes enforce authentication and Admin role on every endpoint", 
       listOperators: handler("list"),
       getOperator: handler("get"),
       updateOperator: handler("update"),
+      deactivateOperator: handler("deactivate"),
     }),
   );
   app.use(globalErrorHandler);
@@ -101,6 +102,12 @@ test("operator routes enforce authentication and Admin role on every endpoint", 
     { name: "list", method: "GET", path: "/" },
     { name: "get", method: "GET", path: "/operator-1" },
     { name: "update", method: "PATCH", path: "/operator-1", body: {} },
+    {
+      name: "deactivate",
+      method: "PATCH",
+      path: "/operator-1/deactivate",
+      body: {},
+    },
   ];
 
   try {
@@ -186,8 +193,8 @@ test("operator routes enforce authentication and Admin role on every endpoint", 
       );
     });
 
-    await t.test("does not expose DELETE lifecycle routes", async () => {
-      for (const path of ["/", "/operator-1"]) {
+      await t.test("does not expose DELETE lifecycle routes", async () => {
+        for (const path of ["/", "/operator-1", "/operator-1/deactivate"]) {
         const response = await fetch(`${base}${path}`, {
           method: "DELETE",
           headers: { Authorization: "Bearer admin-token" },

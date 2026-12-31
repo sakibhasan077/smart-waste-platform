@@ -180,7 +180,10 @@ const assertAppError = async (
 
 test("create, list, view, and update work through the real Better Auth Admin API", async () => {
   const { auth, db, adminHeaders, gateway } = await setupAdmin();
-  const service = createOperatorService({ auth: gateway });
+  const service = createOperatorService({
+    auth: gateway,
+    getLifecycleStatuses: async () => new Map(),
+  });
 
   const created = await service.createOperator(adminHeaders, {
     name: "  New Operator ",

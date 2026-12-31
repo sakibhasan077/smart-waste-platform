@@ -217,6 +217,23 @@ export const createOperatorAuthGateway = (
         throw new Error("Better Auth session revocation failed");
       }
     },
+
+    setBanned: async (headers, userId, banned, reason = "Operator deactivated") => {
+      const result = banned
+        ? await api.banUser({
+            headers,
+            body: { userId, banReason: reason },
+          })
+        : await api.unbanUser({ headers, body: { userId } });
+      if (!isRecord(result) || !isRecord(result.user)) {
+        throw new Error("Better Auth operator status update failed");
+      }
+      const user = parseUserRecord(result.user);
+      if (user.id !== userId || user.banned !== banned) {
+        throw new Error("Better Auth operator status update was not confirmed");
+      }
+      return user;
+    },
   };
 };
 

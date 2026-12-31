@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import AppError from "../../errors/AppError.js";
 import { createOperatorService } from "./operator.service.js";
+import { DEACTIVATION_UNASSIGN_STATUSES } from "../collection-request/collection-request.constants.js";
 import type {
   OperatorAuthGateway,
   OperatorProfileUpdate,
@@ -177,6 +178,20 @@ const createFakeGateway = (options: FakeGatewayOptions = {}) => {
           }
         }
       }),
+
+    setBanned: (headers, userId, banned) =>
+      record("setBanned", headers, [userId, banned], () => {
+        const user = users.get(userId);
+        if (!user) {
+          throw {
+            statusCode: 404,
+            body: { code: "USER_NOT_FOUND", message: "User not found" },
+          };
+        }
+        const updated = { ...user, banned };
+        users.set(userId, updated);
+        return updated;
+      }),
   };
 
   return { gateway, users, sessions, calls };
@@ -291,7 +306,10 @@ test("operator service re-verifies Admin authorization before privileged calls",
           ? { fail: { getSession: scenario.fail } }
           : {}),
       });
-      const service = createOperatorService({ auth: gateway });
+      const service = createOperatorService({
+        auth: gateway,
+        getLifecycleStatuses: async () => new Map(),
+      });
       const headers = adminHeaders();
 
       await assertAppError(
@@ -308,7 +326,10 @@ test("operator service re-verifies Admin authorization before privileged calls",
 
 test("createOperator normalizes input, forwards headers, and returns safe fields", async () => {
   const { gateway, calls, users } = createFakeGateway();
-  const service = createOperatorService({ auth: gateway });
+  const service = createOperatorService({
+    auth: gateway,
+    getLifecycleStatuses: async () => new Map(),
+  });
   const headers = adminHeaders();
 
   const created = await service.createOperator(headers, {
@@ -425,7 +446,10 @@ test("createOperator rejects unsupported fields and invalid input before creatin
   for (const { name, payload } of invalidPayloads) {
     await t.test(name, async () => {
       const { gateway, calls } = createFakeGateway();
-      const service = createOperatorService({ auth: gateway });
+      const service = createOperatorService({
+        auth: gateway,
+        getLifecycleStatuses: async () => new Map(),
+      });
 
       await assertAppError(
         service.createOperator(adminHeaders(), payload),
@@ -467,7 +491,10 @@ test("createOperator maps duplicate email conflicts to 409", async (t) => {
       const { gateway } = createFakeGateway({
         fail: { createUser: failure.error },
       });
-      const service = createOperatorService({ auth: gateway });
+      const service = createOperatorService({
+        auth: gateway,
+        getLifecycleStatuses: async () => new Map(),
+      });
 
       await assertAppError(
         service.createOperator(adminHeaders(), {
@@ -556,6 +583,48 @@ test("convertCustomer converts a Customer in place and revokes sessions last", a
   assert.deepEqual(calls[4]?.args, ["customer-1", "operator"]);
   assert.deepEqual(calls[5]?.args, ["customer-1"]);
   assertEveryCallUsesAdminHeaders(calls);
+});
+
+test("listOperators does not report pending or inactive lifecycle records as active", async () => {
+  const users = [
+    makeUser({ id: "active", banned: false }),
+    makeUser({ id: "banned", banned: true }),
+    makeUser({ id: "pending", banned: false }),
+    makeUser({ id: "inactive", banned: false }),
+  ];
+  const { gateway } = createFakeGateway({ users });
+  const service = createOperatorService({
+    auth: gateway,
+    getLifecycleStatuses: async () =>
+      new Map([
+        ["pending", "DEACTIVATING"],
+        ["inactive", "DEACTIVATED"],
+      ]),
+  });
+
+  const result = await service.listOperators(adminHeaders(), {});
+
+  assert.deepEqual(
+    result.operators
+      .map(({ id, status, isActive }) => ({ id, status, isActive }))
+      .sort((left, right) => left.id.localeCompare(right.id)),
+    [
+      { id: "active", status: "active", isActive: true },
+      { id: "banned", status: "banned", isActive: false },
+      { id: "inactive", status: "inactive", isActive: false },
+      { id: "pending", status: "deactivating", isActive: false },
+    ],
+  );
+  assert.deepEqual(
+    (await service.listOperators(adminHeaders(), { status: "deactivating" }))
+      .operators.map((operator) => operator.id),
+    ["pending"],
+  );
+  assert.deepEqual(
+    (await service.listOperators(adminHeaders(), { status: "inactive" }))
+      .operators.map((operator) => operator.id),
+    ["inactive"],
+  );
 });
 
 test("convertCustomer preserves banned Customer status and does not touch ban fields", async () => {
@@ -896,7 +965,10 @@ test("listOperators filters Operators locally and returns pagination metadata", 
     }),
   ];
   const { gateway, calls } = createFakeGateway({ users });
-  const service = createOperatorService({ auth: gateway });
+  const service = createOperatorService({
+    auth: gateway,
+    getLifecycleStatuses: async () => new Map(),
+  });
 
   const result = await service.listOperators(adminHeaders(), {});
 
@@ -954,7 +1026,10 @@ test("listOperators supports search, status, and pagination validation", async (
 
   const run = async (query: unknown) => {
     const { gateway, calls } = createFakeGateway({ users });
-    const service = createOperatorService({ auth: gateway });
+    const service = createOperatorService({
+      auth: gateway,
+      getLifecycleStatuses: async () => new Map(),
+    });
     const result = await service.listOperators(adminHeaders(), query);
     assertEveryCallUsesAdminHeaders(calls);
     return result;
@@ -1042,7 +1117,6 @@ test("listOperators supports search, status, and pagination validation", async (
       { limit: "0" },
       { limit: "101" },
       { limit: "abc" },
-      { status: "inactive" },
       { status: "ACTIVE" },
       { search: ["a", "b"] },
       { page: ["1", "2"] },
@@ -1121,7 +1195,117 @@ test("getOperator returns safe details only for explicit Operators", async (t) =
   await t.test("success", async () => {
     const operator = makeUser({ id: "operator-1" });
     const { gateway, calls } = createFakeGateway({ users: [operator] });
-    const service = createOperatorService({ auth: gateway });
+    const service = createOperatorService({
+      auth: gateway,
+      getLifecycleStatuses: async () => new Map(),
+    });
+
+    test("deactivation retry preserves request lifecycle and collection/payment data", async () => {
+      const target = makeUser({ id: "operator-retry" });
+      const terminalStatuses = ["COMPLETED", "CANCELLED", "REJECTED"] as const;
+      const requests = [
+        ...DEACTIVATION_UNASSIGN_STATUSES.map((requestStatus) => ({
+          requestStatus,
+          operatorId: target.id as string | null,
+          paymentStatus: "PENDING",
+          assignmentHistory: [] as Array<Record<string, unknown>>,
+          collectionData: { weight: 12, note: "keep" },
+          collectedByOperatorId: target.id,
+        })),
+        ...terminalStatuses.map((requestStatus) => ({
+          requestStatus,
+          operatorId: target.id as string | null,
+          paymentStatus: "PAID",
+          assignmentHistory: [] as Array<Record<string, unknown>>,
+          collectionData: { weight: 7, note: "terminal" },
+          collectedByOperatorId: target.id,
+        })),
+      ];
+      const originalStatuses = requests.map((request) => request.requestStatus);
+      const { gateway } = createFakeGateway({
+        users: [target],
+        failQueue: {
+          setBanned: [new Error("Better Auth unavailable"), undefined],
+        },
+      });
+      const lifecycleStatuses: string[] = [];
+      const service = createOperatorService({
+        auth: gateway,
+        withLocks: async (_ids, operation) =>
+          operation({
+            assertOwned: async () => {},
+            setStatus: async (status) => {
+              lifecycleStatuses.push(status);
+            },
+            runFenced: (action) => action(),
+          }),
+        unassignRequests: async ({ operatorId, changedBy, now }) => {
+          let changed = 0;
+          for (const request of requests) {
+            if (
+              request.operatorId !== operatorId ||
+              !DEACTIVATION_UNASSIGN_STATUSES.includes(
+                request.requestStatus as (typeof DEACTIVATION_UNASSIGN_STATUSES)[number],
+              )
+            ) {
+              continue;
+            }
+            request.operatorId = null;
+            request.assignmentHistory.push({
+              action: "UNASSIGNED",
+              previousOperatorId: operatorId,
+              operatorId: null,
+              changedBy,
+              reason: "Operator deactivated",
+              createdAt: now,
+            });
+            changed += 1;
+          }
+          return changed;
+        },
+        countEligibleAssignedRequests: async () =>
+          requests.filter(
+            (request) =>
+              request.operatorId === target.id &&
+              DEACTIVATION_UNASSIGN_STATUSES.includes(
+                request.requestStatus as (typeof DEACTIVATION_UNASSIGN_STATUSES)[number],
+              ),
+          ).length,
+      });
+
+      await assertAppError(
+        service.deactivateOperator(adminHeaders(), target.id),
+        503,
+        /retry deactivation/,
+      );
+      for (const [index, request] of requests.entries()) {
+        const eligible = DEACTIVATION_UNASSIGN_STATUSES.includes(
+          request.requestStatus as (typeof DEACTIVATION_UNASSIGN_STATUSES)[number],
+        );
+        assert.equal(request.requestStatus, originalStatuses[index]);
+        assert.equal(request.operatorId, eligible ? null : target.id);
+        assert.equal(request.assignmentHistory.length, eligible ? 1 : 0);
+        assert.equal(request.assignmentHistory[0]?.action, eligible ? "UNASSIGNED" : undefined);
+        assert.equal(request.paymentStatus, eligible ? "PENDING" : "PAID");
+        assert.deepEqual(
+          request.collectionData,
+          eligible ? { weight: 12, note: "keep" } : { weight: 7, note: "terminal" },
+        );
+        assert.equal(request.collectedByOperatorId, target.id);
+      }
+
+      const result = await service.deactivateOperator(adminHeaders(), target.id);
+      assert.equal(result.isActive, false);
+      assert.equal(lifecycleStatuses.filter((status) => status === "DEACTIVATING").length, 2);
+      for (const [index, request] of requests.entries()) {
+        const eligible = DEACTIVATION_UNASSIGN_STATUSES.includes(
+          request.requestStatus as (typeof DEACTIVATION_UNASSIGN_STATUSES)[number],
+        );
+        assert.equal(request.requestStatus, originalStatuses[index]);
+        assert.equal(request.assignmentHistory.length, eligible ? 1 : 0);
+        assert.equal(request.operatorId, eligible ? null : target.id);
+      }
+    });
 
     const result = await service.getOperator(adminHeaders(), "operator-1");
 
@@ -1136,6 +1320,141 @@ test("getOperator returns safe details only for explicit Operators", async (t) =
       ["getSession", "getUser"],
     );
     assertEveryCallUsesAdminHeaders(calls);
+  });
+
+  test("operator deactivation unassigns before Better Auth ban and can be retried after failure", async (t) => {
+    const target = makeUser({ id: "operator-deactivate" });
+
+    await t.test("keeps deactivation successful only after unassignment and ban", async () => {
+      const { gateway, calls } = createFakeGateway({ users: [target] });
+      const lifecycleStatuses: string[] = [];
+      const unassignArgs: unknown[] = [];
+      const service = createOperatorService({
+        auth: gateway,
+        withLocks: async (_ids, operation) =>
+          operation({
+            assertOwned: async () => {},
+            setStatus: async (status) => {
+              lifecycleStatuses.push(status);
+            },
+            runFenced: (action) => action(),
+          }),
+        unassignRequests: async (input) => {
+          unassignArgs.push(input);
+          return 5;
+        },
+        countEligibleAssignedRequests: async () => 0,
+      });
+
+      const result = await service.deactivateOperator(
+        adminHeaders(),
+        target.id,
+      );
+
+      assert.equal(result.isActive, false);
+      assert.deepEqual(lifecycleStatuses, ["DEACTIVATING", "DEACTIVATED"]);
+      assert.equal(unassignArgs.length, 1);
+      assert.deepEqual(
+        {
+          operatorId: (unassignArgs[0] as { operatorId: string }).operatorId,
+          changedBy: (unassignArgs[0] as { changedBy: string }).changedBy,
+        },
+        { operatorId: target.id, changedBy: "admin-id" },
+      );
+      assert.ok((unassignArgs[0] as { now: Date }).now instanceof Date);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["getSession", "getUser", "setBanned"],
+      );
+    });
+
+    await t.test("does not ban on unassignment failure and leaves a retryable pending state", async () => {
+      const { gateway, calls } = createFakeGateway({ users: [target] });
+      const lifecycleStatuses: string[] = [];
+      let shouldFail = true;
+      const service = createOperatorService({
+        auth: gateway,
+        withLocks: async (_ids, operation) =>
+          operation({
+            assertOwned: async () => {},
+            setStatus: async (status) => {
+              lifecycleStatuses.push(status);
+            },
+            runFenced: (action) => action(),
+          }),
+        unassignRequests: async () => {
+          if (shouldFail) {
+            shouldFail = false;
+            throw new Error("MongoDB unavailable");
+          }
+          return 0;
+        },
+        countEligibleAssignedRequests: async () => 0,
+      });
+
+      await assertAppError(
+        service.deactivateOperator(adminHeaders(), target.id),
+        503,
+        /retry deactivation/,
+      );
+      assert.deepEqual(lifecycleStatuses, ["DEACTIVATING"]);
+      assert.deepEqual(
+        calls.map((call) => call.method),
+        ["getSession", "getUser"],
+      );
+      const retried = await service.deactivateOperator(
+        adminHeaders(),
+        target.id,
+      );
+      assert.equal(retried.isActive, false);
+      assert.deepEqual(lifecycleStatuses, [
+        "DEACTIVATING",
+        "DEACTIVATING",
+        "DEACTIVATED",
+      ]);
+    });
+
+    await t.test("retries safely after lock release failure", async () => {
+      const { gateway } = createFakeGateway({ users: [target] });
+      let lockAttempts = 0;
+      let unassignAttempts = 0;
+      const service = createOperatorService({
+        auth: gateway,
+        withLocks: async (_ids, operation) => {
+          const result = await operation({
+            assertOwned: async () => {},
+            setStatus: async () => {},
+            runFenced: (action) => action(),
+          });
+          lockAttempts += 1;
+          if (lockAttempts === 1) {
+            throw new AppError(
+              503,
+              "Operator lifecycle operation completed but its lock could not be released",
+            );
+          }
+          return result;
+        },
+        unassignRequests: async () => {
+          unassignAttempts += 1;
+          return 0;
+        },
+        countEligibleAssignedRequests: async () => 0,
+      });
+
+      await assertAppError(
+        service.deactivateOperator(adminHeaders(), target.id),
+        503,
+        /lock could not be released/,
+      );
+      const retried = await service.deactivateOperator(
+        adminHeaders(),
+        target.id,
+      );
+      assert.equal(retried.isActive, false);
+      assert.equal(lockAttempts, 2);
+      assert.equal(unassignAttempts, 2);
+    });
   });
 
   await t.test("non-Operators return 404", async () => {

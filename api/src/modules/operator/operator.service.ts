@@ -1,11 +1,21 @@
 import AppError from "../../errors/AppError.js";
+import type { ClientSession } from "mongoose";
+import { createCollectionRequestRepository } from "../collection-request/collection-request.repository.js";
+import OperatorLifecycleModel, {
+  type OperatorLifecycleStatus,
+} from "./operator-lifecycle.model.js";
 import { getBetterAuthErrorInfo } from "./operator.auth.js";
+import {
+  withOperatorLocks,
+  type OperatorLockContext,
+} from "./operator-lifecycle.service.js";
 import type {
   OperatorAuthGateway,
   OperatorListQuery,
   OperatorListResult,
   OperatorProfileUpdate,
   OperatorStatus,
+  OperatorSessionUser,
   OperatorUserRecord,
   OperatorPagination,
   SafeOperator,
@@ -109,7 +119,7 @@ const normalizeUserId = (value: unknown, field = "userId"): string => {
 const requireAdmin = async (
   auth: OperatorAuthGateway,
   headers: Headers,
-): Promise<void> => {
+): Promise<OperatorSessionUser> => {
   let session;
   try {
     session = await auth.getSession(headers);
@@ -126,6 +136,7 @@ const requireAdmin = async (
   if (session.role !== "admin") {
     throw new AppError(403, "Insufficient permissions");
   }
+  return session;
 };
 
 interface AuthErrorMessages {
@@ -188,14 +199,23 @@ const mapAuthError = (
   return new AppError(500, messages.fallback);
 };
 
-const getOperatorStatus = (user: OperatorUserRecord): OperatorStatus =>
-  user.banned === false ? "active" : "banned";
+const getOperatorStatus = (
+  user: OperatorUserRecord,
+  lifecycleStatus?: OperatorLifecycleStatus,
+): OperatorStatus => {
+  if (lifecycleStatus === "DEACTIVATING") return "deactivating";
+  if (lifecycleStatus === "DEACTIVATED") return "inactive";
+  return user.banned === false ? "active" : "banned";
+};
 
-const toSafeOperator = (user: OperatorUserRecord): SafeOperator => {
+const toSafeOperator = (
+  user: OperatorUserRecord,
+  lifecycleStatus?: OperatorLifecycleStatus,
+): SafeOperator => {
   if (user.role !== "operator") {
     throw new AppError(500, "Operator account data is invalid");
   }
-  const status = getOperatorStatus(user);
+  const status = getOperatorStatus(user, lifecycleStatus);
   return {
     id: user.id,
     name: user.name,
@@ -255,8 +275,16 @@ const normalizeListQuery = (query: unknown): OperatorListQuery => {
 
   let status: OperatorStatus | undefined;
   if (Object.hasOwn(query, "status")) {
-    if (query.status !== "active" && query.status !== "banned") {
-      throw new AppError(400, "status must be active or banned");
+    if (
+      query.status !== "active" &&
+      query.status !== "banned" &&
+      query.status !== "deactivating" &&
+      query.status !== "inactive"
+    ) {
+      throw new AppError(
+        400,
+        "status must be active, banned, deactivating, or inactive",
+      );
     }
     status = query.status;
   }
@@ -328,12 +356,68 @@ const matchesSearch = (user: OperatorUserRecord, search: string): boolean => {
 
 export interface OperatorServiceDependencies {
   auth: OperatorAuthGateway;
+  getLifecycleStatuses?: (
+    operatorIds: string[],
+  ) => Promise<Map<string, OperatorLifecycleStatus>>;
+  unassignRequests?: (input: {
+    operatorId: string;
+    changedBy: string;
+    now: Date;
+    session?: ClientSession;
+  }) => Promise<number>;
+  countEligibleAssignedRequests?: (
+    operatorId: string,
+    session?: ClientSession,
+  ) => Promise<number>;
+  withLocks?: <T>(
+    operatorIds: string[],
+    operation: (context: OperatorLockContext) => Promise<T>,
+    statuses: OperatorLifecycleStatus[],
+  ) => Promise<T>;
 }
 
 export const createOperatorService = (
   dependencies: OperatorServiceDependencies,
 ) => {
   const { auth } = dependencies;
+  const requestRepository = createCollectionRequestRepository();
+  const unassignRequests =
+    dependencies.unassignRequests ??
+    requestRepository.unassignRequests;
+  const countEligibleAssignedRequests =
+    dependencies.countEligibleAssignedRequests ??
+    requestRepository.countEligibleAssignedRequests;
+  const withLocks = dependencies.withLocks ?? withOperatorLocks;
+  const getLifecycleStatuses =
+    dependencies.getLifecycleStatuses ??
+    (async (operatorIds: string[]) => {
+      if (operatorIds.length === 0) return new Map();
+      const records = await OperatorLifecycleModel.find({
+        _id: { $in: operatorIds },
+      })
+        .select("_id status")
+        .lean()
+        .exec();
+      return new Map(
+        records.map((record) => [
+          String(record._id),
+          record.status as OperatorLifecycleStatus,
+        ]),
+      );
+    });
+
+  const resolveLifecycleStatuses = async (
+    operatorIds: string[],
+  ): Promise<Map<string, OperatorLifecycleStatus>> => {
+    try {
+      return await getLifecycleStatuses(operatorIds);
+    } catch {
+      throw new AppError(
+        503,
+        "Operator lifecycle status is temporarily unavailable",
+      );
+    }
+  };
 
   const createOperator = async (
     headers: Headers,
@@ -531,12 +615,17 @@ export const createOperatorService = (
       });
     }
 
-    const filtered = allUsers
+    const operatorUsers = allUsers.filter((user) => user.role === "operator");
+    const lifecycleStatuses = await resolveLifecycleStatuses(
+      operatorUsers.map((user) => user.id),
+    );
+    const filtered = operatorUsers
       .filter((user) => user.role === "operator")
       .filter(
         (user) =>
           !parsedQuery.status ||
-          getOperatorStatus(user) === parsedQuery.status,
+          getOperatorStatus(user, lifecycleStatuses.get(user.id)) ===
+            parsedQuery.status,
       )
       .filter(
         (user) =>
@@ -557,7 +646,9 @@ export const createOperatorService = (
     };
 
     return {
-      operators: pageUsers.map(toSafeOperator),
+      operators: pageUsers.map((user) =>
+        toSafeOperator(user, lifecycleStatuses.get(user.id)),
+      ),
       pagination,
     };
   };
@@ -584,7 +675,8 @@ export const createOperatorService = (
       throw new AppError(404, "Operator not found");
     }
 
-    return toSafeOperator(user);
+    const lifecycleStatuses = await resolveLifecycleStatuses([id]);
+    return toSafeOperator(user, lifecycleStatuses.get(id));
   };
 
   const updateOperator = async (
@@ -639,12 +731,85 @@ export const createOperatorService = (
     return toSafeOperator(updated);
   };
 
+  const deactivateOperator = async (
+    headers: Headers,
+    operatorIdValue: unknown,
+  ): Promise<SafeOperator> => {
+    const admin = await requireAdmin(auth, headers);
+    const operatorId = normalizeUserId(operatorIdValue, "operatorId");
+    let user: OperatorUserRecord | null;
+    try {
+      user = await auth.getUser(headers, operatorId);
+    } catch (error) {
+      throw mapAuthError(error, {
+        fallback: "Failed to retrieve operator",
+        notFound: "Operator not found",
+      });
+    }
+    if (!user || user.role !== "operator") {
+      throw new AppError(404, "Operator not found");
+    }
+
+    return withLocks(
+      [operatorId],
+      async (lock) => {
+        const { setStatus } = lock;
+        await setStatus("DEACTIVATING");
+        try {
+          await lock.runFenced(async (session) => {
+            await unassignRequests({
+              operatorId,
+              changedBy: admin.id,
+              now: new Date(),
+              session,
+            });
+            const remaining = await countEligibleAssignedRequests(
+              operatorId,
+              session,
+            );
+            if (remaining !== 0) {
+              throw new Error("Requests remain assigned to Operator");
+            }
+          });
+        } catch (error) {
+          if (error instanceof AppError) throw error;
+          throw new AppError(
+            503,
+            "Operator deactivation is pending because request unassignment failed; retry deactivation to reconcile.",
+          );
+        }
+
+        await lock.assertOwned();
+        let deactivated = user;
+        if (user.banned !== true) {
+          try {
+            deactivated = await auth.setBanned(
+              headers,
+              operatorId,
+              true,
+              "Operator deactivated",
+            );
+          } catch {
+            throw new AppError(
+              503,
+              "Requests were unassigned, but Operator deactivation failed; retry deactivation to reconcile.",
+            );
+          }
+        }
+        await setStatus("DEACTIVATED");
+        return toSafeOperator(deactivated);
+      },
+      ["ACTIVE", "DEACTIVATING", "DEACTIVATED"],
+    );
+  };
+
   return {
     createOperator,
     convertCustomer,
     listOperators,
     getOperator,
     updateOperator,
+    deactivateOperator,
   };
 };
 

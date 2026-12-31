@@ -8,6 +8,7 @@ export interface OperatorRouteDependencies {
   listOperators: RequestHandler;
   getOperator: RequestHandler;
   updateOperator: RequestHandler;
+  deactivateOperator?: RequestHandler;
 }
 
 export const createOperatorRouter = (
@@ -45,6 +46,14 @@ export const createOperatorRouter = (
     dependencies.verifyAdmin,
     dependencies.updateOperator,
   );
+  if (dependencies.deactivateOperator) {
+    router.patch(
+      "/:operatorId/deactivate",
+      dependencies.verifyToken,
+      dependencies.verifyAdmin,
+      dependencies.deactivateOperator,
+    );
+  }
 
   return router;
 };

@@ -4,6 +4,7 @@ import catchAsync from "../../utils/catchAsync.js";
 import sendResponse from "../../utils/sendResponse.js";
 import {
   convertCustomer,
+  deactivateOperator,
   createOperator,
   getOperator,
   listOperators,
@@ -90,6 +91,22 @@ export const updateOperatorController: RequestHandler = catchAsync(
       statusCode: 200,
       success: true,
       message: "Operator updated successfully",
+      data: operator,
+    });
+  },
+);
+
+export const deactivateOperatorController: RequestHandler = catchAsync(
+  async (req, res) => {
+    const headers = getAuthHeaders(req);
+    const operator = await deactivateOperator(
+      headers,
+      getOperatorIdParam(req),
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Operator deactivated successfully",
       data: operator,
     });
   },

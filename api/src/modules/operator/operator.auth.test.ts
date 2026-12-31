@@ -104,6 +104,30 @@ const createFakeApi = (
       calls.push({ method: "revokeUserSessions", options });
       return { success: true };
     },
+    banUser: async (options) => {
+      calls.push({ method: "banUser", options });
+      return {
+        user: {
+          id: options.body.userId,
+          name: "Operator",
+          email: "operator@example.com",
+          role: "operator",
+          banned: true,
+        },
+      };
+    },
+    unbanUser: async (options) => {
+      calls.push({ method: "unbanUser", options });
+      return {
+        user: {
+          id: options.body.userId,
+          name: "Operator",
+          email: "operator@example.com",
+          role: "operator",
+          banned: false,
+        },
+      };
+    },
   };
 
   for (const [method, implementation] of Object.entries(overrides)) {
@@ -245,5 +269,46 @@ test("operator auth gateway forwards profile updates and rejects unsuccessful st
       "operator-1",
     ),
     /Better Auth session revocation failed/,
+  );
+});
+
+test("operator auth gateway verifies Better Auth ban and unban results", async () => {
+  const headers = new Headers({ authorization: "Bearer admin-token" });
+  const { api, calls } = createFakeApi();
+  const gateway = createOperatorAuthGateway(api);
+
+  const banned = await gateway.setBanned(
+    headers,
+    "operator-1",
+    true,
+    "Operator deactivated",
+  );
+  assert.equal(banned.banned, true);
+  assert.deepEqual(calls[0]?.options, {
+    headers,
+    body: {
+      userId: "operator-1",
+      banReason: "Operator deactivated",
+    },
+  });
+
+  const failed = createFakeApi({
+    banUser: async () => ({
+      user: {
+        id: "operator-1",
+        name: "Operator",
+        email: "operator@example.com",
+        role: "operator",
+        banned: false,
+      },
+    }),
+  });
+  await assert.rejects(
+    createOperatorAuthGateway(failed.api).setBanned(
+      headers,
+      "operator-1",
+      true,
+    ),
+    /not confirmed/,
   );
 });
