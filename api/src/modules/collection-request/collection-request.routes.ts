@@ -1,4 +1,6 @@
 import { Router, type RequestHandler } from "express";
+import AppError from "../../errors/AppError.js";
+import { ERROR_CODES } from "./collection-request.constants.js";
 
 export interface CollectionRequestRouteDependencies {
   verifyToken: RequestHandler;
@@ -7,6 +9,8 @@ export interface CollectionRequestRouteDependencies {
   previewRequest: RequestHandler;
   uploadImage: RequestHandler;
   createRequest: RequestHandler;
+  listMyRequests: RequestHandler;
+  getMyRequest: RequestHandler;
 }
 
 export interface AdminCollectionRequestRouteDependencies {
@@ -21,11 +25,31 @@ export interface AdminCollectionRequestRouteDependencies {
   retryNotifications?: RequestHandler;
 }
 
+const isObjectId = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-fA-F]{24}$/.test(value);
+
+const requireObjectIdRequestId: RequestHandler = (req, _res, next) => {
+  if (!isObjectId(req.params.requestId)) {
+    return next(
+      new AppError(400, "Invalid request ID", {
+        code: ERROR_CODES.VALIDATION_ERROR,
+      }),
+    );
+  }
+  return next();
+};
+
 export const createCollectionRequestRouter = (
   dependencies: CollectionRequestRouteDependencies,
 ) => {
   const router = Router();
 
+  router.get(
+    "/",
+    dependencies.verifyToken,
+    dependencies.verifyCustomer,
+    dependencies.listMyRequests,
+  );
   router.post(
     "/preview",
     dependencies.verifyToken,
@@ -44,6 +68,13 @@ export const createCollectionRequestRouter = (
     dependencies.verifyToken,
     dependencies.verifyCustomer,
     dependencies.createRequest,
+  );
+  router.get(
+    "/:requestId",
+    dependencies.verifyToken,
+    dependencies.verifyCustomer,
+    requireObjectIdRequestId,
+    dependencies.getMyRequest,
   );
 
   return router;
@@ -64,6 +95,7 @@ export const createAdminCollectionRequestRouter = (
     "/:requestId",
     dependencies.verifyToken,
     dependencies.verifyAdmin,
+    requireObjectIdRequestId,
     dependencies.getRequest,
   );
   if (dependencies.approveRequest) {
@@ -121,6 +153,29 @@ export const createOperatorCollectionRequestRouter = (dependencies: {
     dependencies.verifyToken,
     dependencies.verifyOperator,
     dependencies.startCollection,
+  );
+  return router;
+};
+
+export const createOperatorAssignmentRouter = (dependencies: {
+  verifyToken: RequestHandler;
+  verifyOperator: RequestHandler;
+  listAssignments: RequestHandler;
+  getAssignment: RequestHandler;
+}) => {
+  const router = Router();
+  router.get(
+    "/",
+    dependencies.verifyToken,
+    dependencies.verifyOperator,
+    dependencies.listAssignments,
+  );
+  router.get(
+    "/:requestId",
+    dependencies.verifyToken,
+    dependencies.verifyOperator,
+    requireObjectIdRequestId,
+    dependencies.getAssignment,
   );
   return router;
 };

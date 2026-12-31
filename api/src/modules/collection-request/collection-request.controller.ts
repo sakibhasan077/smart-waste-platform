@@ -8,7 +8,11 @@ import {
   approveAdminCollectionRequest,
   createCollectionRequest,
   getAdminCollectionRequest,
+  getCustomerCollectionRequest,
+  getOperatorAssignment,
   listAdminCollectionRequests,
+  listCustomerCollectionRequests,
+  listOperatorAssignments,
   previewCollectionRequest,
   reassignAdminCollectionRequest,
   rejectAdminCollectionRequest,
@@ -97,6 +101,44 @@ export const createCollectionRequestController: RequestHandler = catchAsync(
         ? "Collection request already submitted"
         : "Collection request submitted successfully",
       data: result.request,
+    });
+  },
+);
+
+export const listMyCollectionRequestsController: RequestHandler = catchAsync(
+  async (req, res) => {
+    const user = requireAuthenticatedUser(req);
+    if (user.role !== "customer") {
+      throw new AppError(403, "Insufficient permissions", {
+        code: ERROR_CODES.FORBIDDEN,
+      });
+    }
+    const result = await listCustomerCollectionRequests(user.id, req.query);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection requests retrieved successfully",
+      data: result,
+    });
+  },
+);
+
+export const getMyCollectionRequestController: RequestHandler = catchAsync(
+  async (req, res) => {
+    const user = requireAuthenticatedUser(req);
+    if (user.role !== "customer") {
+      throw new AppError(403, "Insufficient permissions", {
+        code: ERROR_CODES.FORBIDDEN,
+      });
+    }
+    const requestId =
+      typeof req.params.requestId === "string" ? req.params.requestId : "";
+    const result = await getCustomerCollectionRequest(user.id, requestId);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection request retrieved successfully",
+      data: result,
     });
   },
 );
@@ -209,6 +251,42 @@ export const rejectAdminCollectionRequestController: RequestHandler =
       data: result,
     });
   });
+
+export const listOperatorAssignmentsController: RequestHandler = catchAsync(
+  async (req, res) => {
+    if (req.user?.role !== "operator") {
+      throw new AppError(403, "Insufficient permissions", {
+        code: ERROR_CODES.FORBIDDEN,
+      });
+    }
+    const result = await listOperatorAssignments(req.user.id, req.query);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Assigned collection requests retrieved successfully",
+      data: result,
+    });
+  },
+);
+
+export const getOperatorAssignmentController: RequestHandler = catchAsync(
+  async (req, res) => {
+    if (req.user?.role !== "operator") {
+      throw new AppError(403, "Insufficient permissions", {
+        code: ERROR_CODES.FORBIDDEN,
+      });
+    }
+    const requestId =
+      typeof req.params.requestId === "string" ? req.params.requestId : "";
+    const result = await getOperatorAssignment(req.user.id, requestId);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Assigned collection request retrieved successfully",
+      data: result,
+    });
+  },
+);
 
 export const startOperatorCollectionController: RequestHandler = catchAsync(
   async (req, res) => {

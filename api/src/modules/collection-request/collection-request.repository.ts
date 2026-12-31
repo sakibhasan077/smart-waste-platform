@@ -350,6 +350,88 @@ export const createCollectionRequestRepository =
       countRequests: async (filter: AdminRequestListFilter) =>
         CollectionRequestModel.countDocuments(filter).exec(),
 
+      findRequestByIdForCustomer: async (id, customerId) => {
+        if (typeof id === "string" && !/^[0-9a-fA-F]{24}$/.test(id)) {
+          return null;
+        }
+        const request = await CollectionRequestModel.findOne({
+          _id: id,
+          customerId,
+        })
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      listCustomerRequests: async ({ filter, skip, limit }) => {
+        const query: Record<string, unknown> = { customerId: filter.customerId };
+        if (filter.requestStatus) {
+          query.requestStatus = filter.requestStatus;
+        }
+        if (filter.requestNumber) {
+          query.requestNumber = filter.requestNumber;
+        }
+        const requests = await CollectionRequestModel.find(query)
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+          .exec();
+        return requests as unknown as CollectionRequestRecord[];
+      },
+
+      countCustomerRequests: async (filter) => {
+        const query: Record<string, unknown> = { customerId: filter.customerId };
+        if (filter.requestStatus) {
+          query.requestStatus = filter.requestStatus;
+        }
+        if (filter.requestNumber) {
+          query.requestNumber = filter.requestNumber;
+        }
+        return CollectionRequestModel.countDocuments(query).exec();
+      },
+
+      findRequestByIdForOperator: async (id, operatorId) => {
+        if (typeof id === "string" && !/^[0-9a-fA-F]{24}$/.test(id)) {
+          return null;
+        }
+        const request = await CollectionRequestModel.findOne({
+          _id: id,
+          operatorId,
+        })
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      listOperatorAssignments: async ({ filter, skip, limit }) => {
+        const query: Record<string, unknown> = { operatorId: filter.operatorId };
+        if (filter.requestStatus) {
+          query.requestStatus = filter.requestStatus;
+        }
+        if (filter.requestNumber) {
+          query.requestNumber = filter.requestNumber;
+        }
+        const requests = await CollectionRequestModel.find(query)
+          .sort({ createdAt: -1, _id: -1 })
+          .skip(skip)
+          .limit(limit)
+          .lean()
+          .exec();
+        return requests as unknown as CollectionRequestRecord[];
+      },
+
+      countOperatorAssignments: async (filter) => {
+        const query: Record<string, unknown> = { operatorId: filter.operatorId };
+        if (filter.requestStatus) {
+          query.requestStatus = filter.requestStatus;
+        }
+        if (filter.requestNumber) {
+          query.requestNumber = filter.requestNumber;
+        }
+        return CollectionRequestModel.countDocuments(query).exec();
+      },
+
       approveRequest: async ({
         requestId,
         operatorId,

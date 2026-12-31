@@ -427,3 +427,59 @@ export const normalizeAdminRequestListQuery = (
 
 export const getTodayInDhaka = (now: Date = new Date()): string =>
   getDhakaDateString(now);
+
+const CUSTOMER_QUERY_FIELDS = new Set(["page", "limit", "search", "requestStatus"]);
+const OPERATOR_QUERY_FIELDS = new Set(["page", "limit", "search", "requestStatus"]);
+
+const normalizeScopedRequestListQuery = (
+  query: unknown,
+  allowedFields: Set<string>,
+): { page: number; limit: number; search?: string; requestStatus?: RequestStatus } => {
+  if (!isRecord(query)) {
+    throw validationError("Invalid query parameters");
+  }
+  rejectUnsupportedFields(query, allowedFields, "query");
+
+  const page = parsePositiveInteger(query.page, "page") ?? DEFAULT_PAGE;
+  const limit =
+    parsePositiveInteger(query.limit, "limit", MAX_LIST_LIMIT) ?? DEFAULT_LIMIT;
+
+  let search: string | undefined;
+  if (Object.hasOwn(query, "search")) {
+    if (typeof query.search !== "string") {
+      throw validationError("search must be a string");
+    }
+    const trimmed = query.search.trim();
+    search = trimmed || undefined;
+  }
+
+  let requestStatus: RequestStatus | undefined;
+  if (Object.hasOwn(query, "requestStatus")) {
+    if (
+      typeof query.requestStatus !== "string" ||
+      !REQUEST_STATUS_SET.has(query.requestStatus)
+    ) {
+      throw validationError(
+        `requestStatus must be one of: ${REQUEST_STATUSES.join(", ")}`,
+      );
+    }
+    requestStatus = query.requestStatus as RequestStatus;
+  }
+
+  return {
+    page,
+    limit,
+    ...(search ? { search } : {}),
+    ...(requestStatus ? { requestStatus } : {}),
+  };
+};
+
+export const normalizeCustomerRequestListQuery = (
+  query: unknown,
+): { page: number; limit: number; search?: string; requestStatus?: RequestStatus } =>
+  normalizeScopedRequestListQuery(query, CUSTOMER_QUERY_FIELDS);
+
+export const normalizeOperatorAssignmentListQuery = (
+  query: unknown,
+): { page: number; limit: number; search?: string; requestStatus?: RequestStatus } =>
+  normalizeScopedRequestListQuery(query, OPERATOR_QUERY_FIELDS);

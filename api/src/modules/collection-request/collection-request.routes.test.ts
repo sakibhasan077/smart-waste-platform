@@ -14,6 +14,7 @@ import { createScheduleAdminCollectionRequestController } from "./collection-req
 import {
   createAdminCollectionRequestRouter,
   createCollectionRequestRouter,
+  createOperatorAssignmentRouter,
 } from "./collection-request.routes.js";
 
 const pngImage = Buffer.from(
@@ -67,6 +68,10 @@ const buildAuth = () => {
       "banned-customer-token",
       { user: { id: "customer-3", role: "customer", banned: true } },
     ],
+    [
+      "banned-operator-token",
+      { user: { id: "operator-banned", role: "operator", banned: true } },
+    ],
   ]);
   const auth: BetterAuthInstance = {
     api: {
@@ -118,6 +123,22 @@ test("customer collection-request routes enforce Customer auth and expose verifi
       },
     });
   };
+  const listHandler: RequestHandler = (req, res) => {
+    calls.push("list");
+    res.status(200).json({
+      success: true,
+      message: "list ok",
+      data: { user: req.user, query: req.query },
+    });
+  };
+  const getHandler: RequestHandler = (req, res) => {
+    calls.push("detail");
+    res.status(200).json({
+      success: true,
+      message: "detail ok",
+      data: { user: req.user, requestId: req.params.requestId },
+    });
+  };
 
   const app = express();
   app.use(express.json());
@@ -130,6 +151,8 @@ test("customer collection-request routes enforce Customer auth and expose verifi
       previewRequest: previewHandler,
       uploadImage: uploadHandler,
       createRequest: createHandler,
+      listMyRequests: listHandler,
+      getMyRequest: getHandler,
     }),
   );
   app.use(globalErrorHandler);
@@ -278,21 +301,90 @@ test("customer collection-request routes enforce Customer auth and expose verifi
       assert.equal(invalid.status, 400);
     });
 
+    await t.test("routes customer list and detail reads", async () => {
+      const list = await fetch(
+        `${base}/?page=2&limit=5&search=ECO&requestStatus=REQUESTED`,
+        { headers: { Authorization: "Bearer customer-token" } },
+      );
+      assert.equal(list.status, 200);
+      const listPayload = (await list.json()) as {
+        data: { user: { id: string }; query: Record<string, string> };
+      };
+      assert.equal(listPayload.data.user.id, "customer-1");
+      assert.equal(listPayload.data.query.page, "2");
+      assert.equal(listPayload.data.query.requestStatus, "REQUESTED");
+
+      const detail = await fetch(`${base}/507f1f77bcf86cd799439011`, {
+        headers: { Authorization: "Bearer customer-token" },
+      });
+      assert.equal(detail.status, 200);
+      const detailPayload = (await detail.json()) as {
+        data: { requestId: string; user: { id: string } };
+      };
+      assert.equal(detailPayload.data.requestId, "507f1f77bcf86cd799439011");
+      assert.equal(detailPayload.data.user.id, "customer-1");
+
+      for (const token of ["admin-token", "operator-token", "banned-customer-token"]) {
+        const response = await fetch(`${base}/`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 403, token);
+      }
+      const unauth = await fetch(`${base}/507f1f77bcf86cd799439011`);
+      assert.equal(unauth.status, 401);
+    });
+
+    await t.test("rejects malformed customer detail IDs and wrong-role detail access", async () => {
+      const malformed = await fetch(`${base}/not-an-object-id`, {
+        headers: { Authorization: "Bearer customer-token" },
+      });
+      assert.equal(malformed.status, 400);
+      const malformedPayload = (await malformed.json()) as {
+        success: boolean;
+        message: string;
+        code?: string;
+      };
+      assert.equal(malformedPayload.success, false);
+      assert.equal(malformedPayload.message, "Invalid request ID");
+      assert.equal(malformedPayload.code, "VALIDATION_ERROR");
+
+      for (const token of ["admin-token", "operator-token", "banned-customer-token"]) {
+        const response = await fetch(`${base}/507f1f77bcf86cd799439011`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 403, token);
+      }
+
+      const preview = await fetch(`${base}/preview`, {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer customer-token",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ marker: "after-invalid-id" }),
+      });
+      assert.equal(preview.status, 200);
+    });
+
     await t.test("does not expose extra methods", async () => {
-      for (const method of ["GET", "PATCH", "DELETE", "PUT"]) {
+      for (const method of ["PATCH", "DELETE", "PUT"]) {
         const response = await fetch(`${base}/`, {
           method,
           headers: { Authorization: "Bearer customer-token" },
         });
         assert.equal(response.status, 404, method);
       }
-      for (const method of ["GET", "PATCH", "DELETE"]) {
+      for (const method of ["PATCH", "DELETE"]) {
         const response = await fetch(`${base}/preview`, {
           method,
           headers: { Authorization: "Bearer admin-token" },
         });
         assert.equal(response.status, 404, method);
       }
+      const getPreview = await fetch(`${base}/preview`, {
+        headers: { Authorization: "Bearer customer-token" },
+      });
+      assert.equal(getPreview.status, 400);
     });
   } finally {
     await closeServer(server);
@@ -397,6 +489,21 @@ test("admin collection-request routes are read-only and enforce Admin auth", asy
       };
       assert.equal(detailPayload.data.requestId, requestId);
       assert.deepEqual(calls, ["list", "get"]);
+    });
+
+    await t.test("rejects malformed admin detail ID with 400", async () => {
+      const malformed = await fetch(`${base}/not-an-object-id`, {
+        headers: { Authorization: "Bearer admin-token" },
+      });
+      assert.equal(malformed.status, 400);
+      const payload = (await malformed.json()) as {
+        success: boolean;
+        message: string;
+        code?: string;
+      };
+      assert.equal(payload.success, false);
+      assert.equal(payload.message, "Invalid request ID");
+      assert.equal(payload.code, "VALIDATION_ERROR");
     });
 
     await t.test("protects management mutations and does not expose deletion", async () => {
@@ -514,6 +621,71 @@ test("global error handler maps AppError statuses and optional code/details", as
     });
   } finally {
     console.error = originalError;
+    await closeServer(server);
+  }
+});
+
+test("operator assignment routes enforce Operator auth and current-assignment access", async (t) => {
+  const guards = buildAuth();
+  const app = express();
+  app.use(express.json());
+  const calls: string[] = [];
+  app.use(
+    "/api/v1/operator/assignments",
+    createOperatorAssignmentRouter({
+      verifyToken: guards.verifyToken,
+      verifyOperator: guards.verifyOperator,
+      listAssignments: (req, res) => { calls.push("list"); res.status(200).json({ success: true, message: "ok", data: { user: req.user, query: req.query } }); },
+      getAssignment: (req, res) => { calls.push("detail"); res.status(200).json({ success: true, message: "ok", data: { user: req.user, requestId: req.params.requestId } }); },
+    }),
+  );
+  app.use(globalErrorHandler);
+  const server = createServer(app);
+  const baseUrl = await startServer(server);
+  const base = baseUrl + '/api/v1/operator/assignments';
+  try {
+    await t.test("rejects missing token, non-operator, and banned operator", async () => {
+      assert.equal((await fetch(base)).status, 401);
+      for (const token of ["customer-token", "admin-token", "banned-operator-token"]) {
+        const res = await fetch(base, { headers: { Authorization: 'Bearer ' + token } });
+        assert.equal(res.status, token === "banned-operator-token" ? 403 : 403);
+      }
+      assert.deepEqual(calls, []);
+    });
+    await t.test("routes operator list/detail", async () => {
+      const list = await fetch(base + '?page=1&limit=5&search=ECO&requestStatus=SCHEDULED', { headers: { Authorization: 'Bearer operator-token' } });
+      assert.equal(list.status, 200);
+      const listPayload = await list.json();
+      assert.equal(listPayload.data.user.id, "operator-1");
+      assert.equal(listPayload.data.query.search, "ECO");
+      const detail = await fetch(base + '/507f1f77bcf86cd799439011', { headers: { Authorization: 'Bearer operator-token' } });
+      assert.equal(detail.status, 200);
+      const detailPayload = await detail.json();
+      assert.equal(detailPayload.data.requestId, "507f1f77bcf86cd799439011");
+    });
+
+    await t.test("rejects malformed operator detail IDs and wrong-role detail access", async () => {
+      const malformed = await fetch(`${base}/not-an-object-id`, {
+        headers: { Authorization: "Bearer operator-token" },
+      });
+      assert.equal(malformed.status, 400);
+      const malformedPayload = (await malformed.json()) as {
+        success: boolean;
+        message: string;
+        code?: string;
+      };
+      assert.equal(malformedPayload.success, false);
+      assert.equal(malformedPayload.message, "Invalid request ID");
+      assert.equal(malformedPayload.code, "VALIDATION_ERROR");
+
+      for (const token of ["customer-token", "admin-token", "banned-operator-token"]) {
+        const response = await fetch(`${base}/507f1f77bcf86cd799439011`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        assert.equal(response.status, 403, token);
+      }
+    });
+  } finally {
     await closeServer(server);
   }
 });

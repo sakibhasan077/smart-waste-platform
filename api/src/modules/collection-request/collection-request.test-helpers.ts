@@ -410,6 +410,88 @@ export const createFakeRepository = () => {
         matchesFilter(request, filter),
       ).length,
 
+    findRequestByIdForCustomer: async (id, customerId) => {
+      const request = state.requests.get(String(id));
+      if (!request || request.customerId !== customerId) return null;
+      return cloneRecord(request);
+    },
+
+    listCustomerRequests: async ({ filter, skip, limit }) => {
+      const matches = [...state.requests.values()].filter((request) => {
+        if (request.customerId !== filter.customerId) return false;
+        if (filter.requestStatus && request.requestStatus !== filter.requestStatus) {
+          return false;
+        }
+        if (filter.requestNumber) {
+          const value = filter.requestNumber.$regex.toLowerCase();
+          if (!request.requestNumber.toLowerCase().includes(value)) return false;
+        }
+        return true;
+      });
+      matches.sort((left, right) => {
+        const createdDiff =
+          new Date(right.createdAt ?? 0).getTime() -
+          new Date(left.createdAt ?? 0).getTime();
+        if (createdDiff !== 0) return createdDiff;
+        return String(right._id).localeCompare(String(left._id));
+      });
+      return matches.slice(skip, skip + limit).map(cloneRecord);
+    },
+
+    countCustomerRequests: async (filter) =>
+      [...state.requests.values()].filter((request) => {
+        if (request.customerId !== filter.customerId) return false;
+        if (filter.requestStatus && request.requestStatus !== filter.requestStatus) {
+          return false;
+        }
+        if (filter.requestNumber) {
+          const value = filter.requestNumber.$regex.toLowerCase();
+          if (!request.requestNumber.toLowerCase().includes(value)) return false;
+        }
+        return true;
+      }).length,
+
+    findRequestByIdForOperator: async (id, operatorId) => {
+      const request = state.requests.get(String(id));
+      if (!request || request.operatorId !== operatorId) return null;
+      return cloneRecord(request);
+    },
+
+    listOperatorAssignments: async ({ filter, skip, limit }) => {
+      const matches = [...state.requests.values()].filter((request) => {
+        if (request.operatorId !== filter.operatorId) return false;
+        if (filter.requestStatus && request.requestStatus !== filter.requestStatus) {
+          return false;
+        }
+        if (filter.requestNumber) {
+          const value = filter.requestNumber.$regex.toLowerCase();
+          if (!request.requestNumber.toLowerCase().includes(value)) return false;
+        }
+        return true;
+      });
+      matches.sort((left, right) => {
+        const createdDiff =
+          new Date(right.createdAt ?? 0).getTime() -
+          new Date(left.createdAt ?? 0).getTime();
+        if (createdDiff !== 0) return createdDiff;
+        return String(right._id).localeCompare(String(left._id));
+      });
+      return matches.slice(skip, skip + limit).map(cloneRecord);
+    },
+
+    countOperatorAssignments: async (filter) =>
+      [...state.requests.values()].filter((request) => {
+        if (request.operatorId !== filter.operatorId) return false;
+        if (filter.requestStatus && request.requestStatus !== filter.requestStatus) {
+          return false;
+        }
+        if (filter.requestNumber) {
+          const value = filter.requestNumber.$regex.toLowerCase();
+          if (!request.requestNumber.toLowerCase().includes(value)) return false;
+        }
+        return true;
+      }).length,
+
     approveRequest: async (input) => {
       const request = state.requests.get(input.requestId);
       if (

@@ -19,6 +19,10 @@ import {
   toAdminCollectionRequestResponse,
   toAdminRequestSummary,
   toCollectionRequestResponse,
+  toCustomerCollectionRequestResponse,
+  toCustomerRequestSummary,
+  toOperatorAssignmentDetailResponse,
+  toOperatorAssignmentSummary,
 } from "./collection-request.mapper.js";
 import {
   deliverRequestNotificationOutbox,
@@ -45,9 +49,11 @@ import {
   isValidObjectIdString,
   normalizeAdminRequestListQuery,
   normalizeCreateRequestInput,
+  normalizeCustomerRequestListQuery,
   normalizeIdempotencyKey,
   normalizeManagementOperatorId,
   normalizeManagementReason,
+  normalizeOperatorAssignmentListQuery,
   normalizePreviewRequestInput,
 } from "./collection-request.validation.js";
 import type {
@@ -1121,6 +1127,131 @@ export const createCollectionRequestServices = (
     return toAdminCollectionRequestResponse(request);
   };
 
+  const listCustomerRequests = async (
+    customerId: string,
+    rawQuery: unknown,
+  ) => {
+    const query = normalizeCustomerRequestListQuery(rawQuery);
+    const filter = {
+      customerId,
+      ...(query.requestStatus ? { requestStatus: query.requestStatus } : {}),
+      ...(query.search
+        ? { requestNumber: { $regex: escapeRegex(query.search), $options: "i" as const } }
+        : {}),
+    };
+
+    const [requests, total] = await runRepository(
+      () =>
+        Promise.all([
+          repo.listCustomerRequests({
+            filter,
+            skip: (query.page - 1) * query.limit,
+            limit: query.limit,
+          }),
+          repo.countCustomerRequests(filter),
+        ]),
+      "Failed to retrieve collection requests",
+    );
+
+    if (!Array.isArray(requests) || !Number.isSafeInteger(total) || total < 0) {
+      throw new AppError(500, "Failed to retrieve collection requests", {
+        code: ERROR_CODES.INTERNAL_ERROR,
+      });
+    }
+
+    return {
+      requests: requests.map(toCustomerRequestSummary),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  };
+
+  const getCustomerRequest = async (customerId: string, requestId: string) => {
+    if (!isValidObjectIdString(requestId)) {
+      throw new AppError(400, "Invalid request ID", {
+        code: ERROR_CODES.VALIDATION_ERROR,
+      });
+    }
+    const request = await runRepository(
+      () => repo.findRequestByIdForCustomer(requestId, customerId),
+      "Failed to retrieve collection request",
+    );
+    if (!request) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    return toCustomerCollectionRequestResponse(request);
+  };
+
+  const listOperatorAssignments = async (
+    operatorId: string,
+    rawQuery: unknown,
+  ) => {
+    const query = normalizeOperatorAssignmentListQuery(rawQuery);
+    const filter = {
+      operatorId,
+      ...(query.requestStatus ? { requestStatus: query.requestStatus } : {}),
+      ...(query.search
+        ? { requestNumber: { $regex: escapeRegex(query.search), $options: "i" as const } }
+        : {}),
+    };
+
+    const [requests, total] = await runRepository(
+      () =>
+        Promise.all([
+          repo.listOperatorAssignments({
+            filter,
+            skip: (query.page - 1) * query.limit,
+            limit: query.limit,
+          }),
+          repo.countOperatorAssignments(filter),
+        ]),
+      "Failed to retrieve collection requests",
+    );
+
+    if (!Array.isArray(requests) || !Number.isSafeInteger(total) || total < 0) {
+      throw new AppError(500, "Failed to retrieve collection requests", {
+        code: ERROR_CODES.INTERNAL_ERROR,
+      });
+    }
+
+    return {
+      requests: requests.map(toOperatorAssignmentSummary),
+      pagination: {
+        page: query.page,
+        limit: query.limit,
+        total,
+        totalPages: total === 0 ? 0 : Math.ceil(total / query.limit),
+      },
+    };
+  };
+
+  const getOperatorAssignment = async (
+    operatorId: string,
+    requestId: string,
+  ) => {
+    if (!isValidObjectIdString(requestId)) {
+      throw new AppError(400, "Invalid request ID", {
+        code: ERROR_CODES.VALIDATION_ERROR,
+      });
+    }
+    const request = await runRepository(
+      () => repo.findRequestByIdForOperator(requestId, operatorId),
+      "Failed to retrieve collection request",
+    );
+    if (!request) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    return toOperatorAssignmentDetailResponse(request);
+  };
+
   const ensureActiveOperator = async (
     headers: Headers,
     rawOperatorId: unknown,
@@ -1498,6 +1629,8 @@ export const createCollectionRequestServices = (
   return {
     preview,
     createRequest,
+    listCustomerRequests,
+    getCustomerRequest,
     listAdminRequests,
     getAdminRequest,
     approveRequest,
@@ -1505,6 +1638,8 @@ export const createCollectionRequestServices = (
     reassignRequest,
     rejectRequest,
     startCollection,
+    listOperatorAssignments,
+    getOperatorAssignment,
     retryRequestNotifications,
   };
 };
@@ -1515,6 +1650,8 @@ const defaultServices = createCollectionRequestServices({
 
 export const previewCollectionRequest = defaultServices.preview;
 export const createCollectionRequest = defaultServices.createRequest;
+export const listCustomerCollectionRequests = defaultServices.listCustomerRequests;
+export const getCustomerCollectionRequest = defaultServices.getCustomerRequest;
 export const listAdminCollectionRequests = defaultServices.listAdminRequests;
 export const getAdminCollectionRequest = defaultServices.getAdminRequest;
 export const approveAdminCollectionRequest = defaultServices.approveRequest;
@@ -1522,5 +1659,7 @@ export const scheduleAdminCollectionRequest = defaultServices.scheduleRequest;
 export const reassignAdminCollectionRequest = defaultServices.reassignRequest;
 export const rejectAdminCollectionRequest = defaultServices.rejectRequest;
 export const startOperatorCollection = defaultServices.startCollection;
+export const listOperatorAssignments = defaultServices.listOperatorAssignments;
+export const getOperatorAssignment = defaultServices.getOperatorAssignment;
 export const retryAdminRequestNotifications =
   defaultServices.retryRequestNotifications;

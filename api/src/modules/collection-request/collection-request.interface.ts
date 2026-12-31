@@ -230,6 +230,52 @@ export interface AdminRequestListResult {
   };
 }
 
+export interface CustomerRequestListQuery {
+  page: number;
+  limit: number;
+  search?: string;
+  requestStatus?: RequestStatus;
+}
+
+export interface CustomerRequestListFilter {
+  customerId: string;
+  requestStatus?: RequestStatus;
+  requestNumber?: { $regex: string; $options: "i" };
+}
+
+export interface CustomerRequestListResult {
+  requests: CollectionRequestCustomerSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
+export interface OperatorAssignmentListQuery {
+  page: number;
+  limit: number;
+  search?: string;
+  requestStatus?: RequestStatus;
+}
+
+export interface OperatorAssignmentListFilter {
+  operatorId: string;
+  requestStatus?: RequestStatus;
+  requestNumber?: { $regex: string; $options: "i" };
+}
+
+export interface OperatorAssignmentListResult {
+  requests: CollectionRequestOperatorSummary[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+}
+
 export interface CollectionRequestItemResponse {
   categoryId: string;
   categoryName: string;
@@ -283,6 +329,77 @@ export interface CollectionRequestAdminSummary {
   currency: "BDT";
   itemCount: number;
   operatorId: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionRequestCustomerSummary {
+  _id: string;
+  requestNumber: string;
+  serviceAreaSnapshot: ServiceAreaSnapshot;
+  preferredPickupDate: string;
+  preferredTimeSlot: TimeSlot;
+  requestStatus: RequestStatus;
+  paymentStatus: PaymentStatus;
+  estimatedFee: number;
+  currency: "BDT";
+  itemCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionRequestCustomerDetailResponse {
+  _id: string;
+  requestNumber: string;
+  serviceAreaSnapshot: ServiceAreaSnapshot;
+  items: CollectionRequestItemResponse[];
+  pickupAddress: string;
+  preferredPickupDate: string;
+  preferredTimeSlot: TimeSlot;
+  additionalInstructions?: string;
+  requestStatus: RequestStatus;
+  paymentStatus: PaymentStatus;
+  estimatedFee: number;
+  currency: "BDT";
+  rejection: { reason: string; rejectedAt: string } | null;
+  collectionStartedAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionRequestOperatorSummary {
+  _id: string;
+  requestNumber: string;
+  customerSnapshot: CustomerSnapshot;
+  serviceAreaSnapshot: ServiceAreaSnapshot;
+  pickupAddress: string;
+  preferredPickupDate: string;
+  preferredTimeSlot: TimeSlot;
+  requestStatus: RequestStatus;
+  paymentStatus: PaymentStatus;
+  estimatedFee: number;
+  currency: "BDT";
+  itemCount: number;
+  collectionStartedAt: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface CollectionRequestOperatorDetailResponse {
+  _id: string;
+  requestNumber: string;
+  customerSnapshot: CustomerSnapshot;
+  serviceAreaSnapshot: ServiceAreaSnapshot;
+  items: CollectionRequestItemResponse[];
+  pickupAddress: string;
+  preferredPickupDate: string;
+  preferredTimeSlot: TimeSlot;
+  additionalInstructions?: string;
+  requestStatus: RequestStatus;
+  paymentStatus: PaymentStatus;
+  estimatedFee: number;
+  currency: "BDT";
+  collectionStartedAt: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -386,6 +503,28 @@ export interface CollectionRequestRepository {
     options: AdminRequestListFindOptions,
   ): Promise<CollectionRequestRecord[]>;
   countRequests(filter: AdminRequestListFilter): Promise<number>;
+  findRequestByIdForCustomer(
+    requestId: string | Types.ObjectId,
+    customerId: string,
+  ): Promise<CollectionRequestRecord | null>;
+  listCustomerRequests(options: {
+    filter: CustomerRequestListFilter;
+    skip: number;
+    limit: number;
+  }): Promise<CollectionRequestRecord[]>;
+  countCustomerRequests(filter: CustomerRequestListFilter): Promise<number>;
+  findRequestByIdForOperator(
+    requestId: string | Types.ObjectId,
+    operatorId: string,
+  ): Promise<CollectionRequestRecord | null>;
+  listOperatorAssignments(options: {
+    filter: OperatorAssignmentListFilter;
+    skip: number;
+    limit: number;
+  }): Promise<CollectionRequestRecord[]>;
+  countOperatorAssignments(
+    filter: OperatorAssignmentListFilter,
+  ): Promise<number>;
   approveRequest(input: {
     requestId: string;
     operatorId: string;

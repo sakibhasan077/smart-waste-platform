@@ -10,7 +10,11 @@ import {
   createCollectionRequestController,
   approveAdminCollectionRequestController,
   getAdminCollectionRequestController,
+  getMyCollectionRequestController,
+  getOperatorAssignmentController,
   listAdminCollectionRequestsController,
+  listMyCollectionRequestsController,
+  listOperatorAssignmentsController,
   previewCollectionRequestController,
   reassignAdminCollectionRequestController,
   rejectAdminCollectionRequestController,
@@ -22,6 +26,7 @@ import {
 import {
   createAdminCollectionRequestRouter,
   createCollectionRequestRouter,
+  createOperatorAssignmentRouter,
   createOperatorCollectionRequestRouter,
 } from "../modules/collection-request/collection-request.routes.js";
 import {
@@ -124,6 +129,8 @@ router.use(
     previewRequest: previewCollectionRequestController,
     uploadImage: uploadCollectionRequestImageController,
     createRequest: createCollectionRequestController,
+    listMyRequests: listMyCollectionRequestsController,
+    getMyRequest: getMyCollectionRequestController,
   }),
 );
 
@@ -148,6 +155,16 @@ router.use(
     verifyToken,
     verifyOperator,
     startCollection: startOperatorCollectionController,
+  }),
+);
+
+router.use(
+  "/operator/assignments",
+  createOperatorAssignmentRouter({
+    verifyToken,
+    verifyOperator,
+    listAssignments: listOperatorAssignmentsController,
+    getAssignment: getOperatorAssignmentController,
   }),
 );
 
