@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   Building2,
   CalendarDays,
+  ClipboardList,
   Clock,
   Coins,
   FileText,
@@ -34,6 +35,7 @@ import {
   RequestStatusBadge,
 } from "../request-status-badge";
 import { RequestItemImage } from "./request-item-image";
+import { ApproveAssignOperator } from "./approve-assign-operator";
 
 const loadCollectionRequest = async (
   requestId: string,
@@ -67,6 +69,10 @@ export default async function CollectionRequestDetailsPage({
   const hasPhone = Boolean(request.customerSnapshot.phoneNumber?.trim());
   const createdAt = formatRequestDateTime(request.createdAt);
   const updatedAt = formatRequestDateTime(request.updatedAt);
+  const assignedOperatorId = request.operatorId ?? null;
+  const canApproveAndAssign = request.requestStatus === "REQUESTED";
+  const assignmentHistory = request.assignmentHistory ?? [];
+  const latestAssignment = assignmentHistory[assignmentHistory.length - 1];
 
   return (
     <section className="space-y-6">
@@ -101,6 +107,56 @@ export default async function CollectionRequestDetailsPage({
           </p>
         </div>
       </header>
+
+      {canApproveAndAssign ? (
+        <ApproveAssignOperator
+          requestId={request._id}
+          requestNumber={request.requestNumber}
+        />
+      ) : null}
+
+      {assignedOperatorId || request.rejection || request.collectionStartedAt || assignmentHistory.length > 0 ? (
+        <DetailSection
+          title="Assignment &amp; Lifecycle"
+          description="Current assignment and lifecycle details for this request."
+          icon={UserRound}
+        >
+          <dl className="grid gap-px bg-border/70 sm:grid-cols-2">
+            <DetailItem label="Assigned Operator ID" icon={UserRound}>
+              {assignedOperatorId ? (
+                <span className="font-mono text-xs break-all sm:text-sm">{assignedOperatorId}</span>
+              ) : (
+                <span className="font-normal text-muted-foreground">Not assigned</span>
+              )}
+            </DetailItem>
+            <DetailItem label="Collection started" icon={Clock}>
+              {request.collectionStartedAt ? (
+                <time dateTime={request.collectionStartedAt}>
+                  {formatRequestDateTime(request.collectionStartedAt)}
+                </time>
+              ) : (
+                <span className="font-normal text-muted-foreground">Not started</span>
+              )}
+            </DetailItem>
+            {request.rejection ? (
+              <DetailItem label="Rejection reason" icon={FileText}>
+                <p className="whitespace-pre-line">{request.rejection.reason}</p>
+                <p className="mt-1 text-xs font-normal text-muted-foreground">
+                  Rejected at {formatRequestDateTime(request.rejection.rejectedAt)}
+                </p>
+              </DetailItem>
+            ) : null}
+            {latestAssignment ? (
+              <DetailItem label="Latest assignment event" icon={ClipboardList}>
+                <p>{latestAssignment.action.replaceAll("_", " ")}</p>
+                <p className="mt-1 text-xs font-normal text-muted-foreground">
+                  {formatRequestDateTime(latestAssignment.createdAt)}
+                </p>
+              </DetailItem>
+            ) : null}
+          </dl>
+        </DetailSection>
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-2">
         <DetailSection

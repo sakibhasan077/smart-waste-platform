@@ -80,6 +80,23 @@ export interface CollectionRequestPreview {
   reviewExpiresAt: string;
 }
 
+export type AssignmentAction = "ASSIGNED" | "REASSIGNED" | "UNASSIGNED";
+
+export interface AssignmentHistoryEvent {
+  action: AssignmentAction;
+  previousOperatorId: string | null;
+  operatorId: string | null;
+  changedBy: string;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface RequestRejection {
+  reason: string;
+  rejectedBy: string;
+  rejectedAt: string;
+}
+
 export interface CollectionRequest {
   _id: string;
   requestNumber: string;
@@ -98,6 +115,10 @@ export interface CollectionRequest {
   currency: "BDT";
   createdAt?: string;
   updatedAt?: string;
+  operatorId?: string | null;
+  assignmentHistory?: AssignmentHistoryEvent[];
+  rejection?: RequestRejection | null;
+  collectionStartedAt?: string | null;
 }
 
 export interface CollectionRequestAdminSummary {

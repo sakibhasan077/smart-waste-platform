@@ -149,6 +149,48 @@ export const isRequestPreviewResult = (
   isNonEmptyString(value.reviewExpiresAt) &&
   !Number.isNaN(new Date(value.reviewExpiresAt).getTime());
 
+const isNullableString = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+
+const isAssignmentAction = (
+  value: unknown,
+): value is "ASSIGNED" | "REASSIGNED" | "UNASSIGNED" =>
+  value === "ASSIGNED" || value === "REASSIGNED" || value === "UNASSIGNED";
+
+const isAssignmentHistoryEvent = (
+  value: unknown,
+): value is NonNullable<CollectionRequest["assignmentHistory"]>[number] =>
+  isRecord(value) &&
+  isAssignmentAction(value.action) &&
+  isNullableString(value.previousOperatorId) &&
+  isNullableString(value.operatorId) &&
+  isNonEmptyString(value.changedBy) &&
+  (value.reason === null || typeof value.reason === "string") &&
+  isNonEmptyString(value.createdAt) &&
+  !Number.isNaN(new Date(value.createdAt).getTime());
+
+const isRequestRejection = (
+  value: unknown,
+): value is NonNullable<CollectionRequest["rejection"]> =>
+  isRecord(value) &&
+  isNonEmptyString(value.reason) &&
+  isNonEmptyString(value.rejectedBy) &&
+  isNonEmptyString(value.rejectedAt) &&
+  !Number.isNaN(new Date(value.rejectedAt).getTime());
+
+const hasValidAdminDetailFields = (value: Record<string, unknown>): boolean =>
+  (value.operatorId === undefined || isNullableString(value.operatorId)) &&
+  (value.assignmentHistory === undefined ||
+    (Array.isArray(value.assignmentHistory) &&
+      value.assignmentHistory.every(isAssignmentHistoryEvent))) &&
+  (value.rejection === undefined ||
+    value.rejection === null ||
+    isRequestRejection(value.rejection)) &&
+  (value.collectionStartedAt === undefined ||
+    value.collectionStartedAt === null ||
+    (typeof value.collectionStartedAt === "string" &&
+      !Number.isNaN(new Date(value.collectionStartedAt).getTime())));
+
 export const isCollectionRequest = (
   value: unknown,
 ): value is CollectionRequest =>
@@ -172,7 +214,21 @@ export const isCollectionRequest = (
   value.estimatedFee >= 0 &&
   value.currency === "BDT" &&
   isOptionalString(value.createdAt) &&
-  isOptionalString(value.updatedAt);
+  isOptionalString(value.updatedAt) &&
+  hasValidAdminDetailFields(value);
+
+export const isAdminCollectionRequestDetail = (
+  value: unknown,
+): value is CollectionRequest =>
+  isCollectionRequest(value) &&
+  isRecord(value) &&
+  isNullableString(value.operatorId) &&
+  Array.isArray(value.assignmentHistory) &&
+  value.assignmentHistory.every(isAssignmentHistoryEvent) &&
+  (value.rejection === null || isRequestRejection(value.rejection)) &&
+  (value.collectionStartedAt === null ||
+    (typeof value.collectionStartedAt === "string" &&
+      !Number.isNaN(new Date(value.collectionStartedAt).getTime())));
 
 export const isCollectionRequestAdminSummary = (
   value: unknown,
@@ -358,7 +414,7 @@ export const getAdminCollectionRequest = async (
     );
   }
 
-  if (!isCollectionRequest(payload.data)) {
+  if (!isAdminCollectionRequestDetail(payload.data)) {
     throw new CollectionRequestApiError(
       response.status,
       "The collection request service returned an unexpected response.",
