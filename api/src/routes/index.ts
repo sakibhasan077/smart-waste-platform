@@ -2,19 +2,27 @@ import { Router } from "express";
 import {
   verifyAdmin,
   verifyCustomer,
+  verifyOperator,
   verifyToken,
 } from "../middleware/auth-guards.js";
 import { imageUpload, optionalImageUpload } from "../middleware/image-upload.js";
 import {
   createCollectionRequestController,
+  approveAdminCollectionRequestController,
   getAdminCollectionRequestController,
   listAdminCollectionRequestsController,
   previewCollectionRequestController,
+  reassignAdminCollectionRequestController,
+  rejectAdminCollectionRequestController,
+  scheduleAdminCollectionRequestController,
+  retryAdminRequestNotificationsController,
+  startOperatorCollectionController,
   uploadCollectionRequestImageController,
 } from "../modules/collection-request/collection-request.controller.js";
 import {
   createAdminCollectionRequestRouter,
   createCollectionRequestRouter,
+  createOperatorCollectionRequestRouter,
 } from "../modules/collection-request/collection-request.routes.js";
 import {
   createCategoryController,
@@ -30,11 +38,18 @@ import {
 import {
   convertCustomerController,
   createOperatorController,
+  deactivateOperatorController,
   getOperatorController,
   listOperatorsController,
   updateOperatorController,
 } from "../modules/operator/operator.controller.js";
 import { createOperatorRouter } from "../modules/operator/operator.routes.js";
+import {
+  listNotificationsController,
+  markAllNotificationsReadController,
+  markNotificationReadController,
+} from "../modules/notification/notification.controller.js";
+import { createNotificationRouter } from "../modules/notification/notification.routes.js";
 import {
   createServiceAreaController,
   getActiveServiceAreasController,
@@ -78,6 +93,7 @@ router.use(
     listOperators: listOperatorsController,
     getOperator: getOperatorController,
     updateOperator: updateOperatorController,
+    deactivateOperator: deactivateOperatorController,
   }),
 );
 
@@ -118,6 +134,30 @@ router.use(
     verifyAdmin,
     listRequests: listAdminCollectionRequestsController,
     getRequest: getAdminCollectionRequestController,
+    approveRequest: approveAdminCollectionRequestController,
+    scheduleRequest: scheduleAdminCollectionRequestController,
+    reassignRequest: reassignAdminCollectionRequestController,
+    rejectRequest: rejectAdminCollectionRequestController,
+    retryNotifications: retryAdminRequestNotificationsController,
+  }),
+);
+
+router.use(
+  "/operator/collection-requests",
+  createOperatorCollectionRequestRouter({
+    verifyToken,
+    verifyOperator,
+    startCollection: startOperatorCollectionController,
+  }),
+);
+
+router.use(
+  "/notifications",
+  createNotificationRouter({
+    verifyToken,
+    list: listNotificationsController,
+    markRead: markNotificationReadController,
+    markAllRead: markAllNotificationsReadController,
   }),
 );
 
