@@ -106,6 +106,8 @@ Category creation currently persists only the fields above that are in scope for
 
 **Relationships:** many requests to one Customer; many requests may refer to one Operator over time; many request items may refer to category catalog records. The category/price snapshots preserve the transaction context independently from current catalog values. Recycling is embedded under each request item because its data is per-request/per-category and the lifecycle/completion gate is request-scoped. Request status and payment status are distinct fields.
 
+**Current backend implementation:** the existing Mongoose model is authoritative over the illustrative proposal above. Better Auth user IDs (`customerId`, `operatorId`, assignment event IDs and rejection actor ID) are strings; `serviceAreaId` and category IDs are also stored as strings. `operatorId` defaults to `null`; `assignmentHistory[]` is append-only and stores `action`, `previousOperatorId`, `operatorId`, `changedBy`, `reason`, and `createdAt`. `rejection` is nullable (`reason`, `rejectedBy`, `rejectedAt`), and `collectionStartedAt` is nullable. Request deletion remains unavailable. The API does not currently define separate Collection or Payment record models; `paymentStatus` remains a request field.
+
 ### 2.5 `payments` — assignment-backed
 
 **Purpose:** Independently retain gateway attempts/transaction records, including retries, with server verification and duplicate safeguards. A separate collection is preferred over one payment embedded in the request because the assignment permits retry after failed/cancelled payment and requires transaction records and payment history.
@@ -125,6 +127,8 @@ Category creation currently persists only the fields above that are in scope for
 
 One request may have multiple failed/cancelled attempts, but **no more than one successful payment**; repeated processing of one gateway transaction must be idempotently prevented (BR-037–BR-044). Exact cancellation, timeout, refund, `PENDING`, and attempt-status mapping remain **TBD**. Do not store card numbers, security codes, or gateway secrets.
 
+**Current backend implementation:** no Payment model or payment-attempt collection exists yet; this section remains a planned design, not a description of persisted API records.
+
 ### 2.6 `notifications` — assignment-backed
 
 **Purpose:** Persist basic in-app notifications retrievable by ordinary fetching and associated with the correct user.
@@ -140,6 +144,12 @@ One request may have multiple failed/cancelled attempts, but **no more than one 
 | `readAt` | Date/null | TBD/optional | Read/unread semantics and retention are unresolved (BR-064); do not require it absent approval. |
 
 Store only the notification data needed for the in-app experience. Recipient mapping is partly unresolved (BR-063); notification writes must use the documented event-recipient rules and leave unspecified recipients TBD.
+
+**Current backend implementation:** notifications use `recipientId` (string), `type`, `title`, `message`, `requestId`, `isRead`, `eventKey`, and `createdAt`, with a unique `{ recipientId, eventKey }` index. Approval/rejection/reassignment notification intents are embedded in the CollectionRequest outbox so request mutation and intent are atomic on one document. Each event records attempts, retry eligibility, and an expiring claim; delivery to `notifications` is idempotent and runs from a bounded periodic server worker, with the Admin endpoint as a fallback. Only in-app persistence is provided; email, SMS, and push are not sent.
+
+**Operator lifecycle coordination:** `operatorLifecycle` stores status, a per-acquisition token, monotonic fencing counter, and lease expiration. Lease takeover uses one atomic conditional update and is allowed only when the lease has expired. Every protected CollectionRequest mutation and lifecycle status change runs in a MongoDB transaction that verifies and renews the current token/fence/lease in the same transaction. The Better Auth ban is a separate, idempotent monotonic operation and is issued only after a fresh lock-ownership renewal; the surrounding `DEACTIVATING` lifecycle blocks new assignments and the next deactivation retry reconciles partial completion. This transaction requirement is intentional: a standalone MongoDB deployment cannot safely fence a stale process across the separate lifecycle and request documents; such writes fail with `503 OPERATOR_LIFECYCLE_TRANSACTIONS_REQUIRED`. Configure a replica set or sharded cluster before enabling these operations.
+
+**Lock recovery procedure:** New expired leases are taken over automatically by the next lifecycle operation; never clear a live lease manually. If an old record has a lock token but no lease expiration (created before lease support), drain and stop every API instance first, verify no old operation can still run, inspect the Operator status and all assigned request histories/statuses, then reconcile any `DEACTIVATING` operation by retrying the Admin deactivation after clearing only that specific legacy lock's `lockToken`, `lockStartedAt`, and `lockExpiresAt` fields while preserving `status` and `lockFence`. If those checks cannot establish a safe state, keep the lock and escalate rather than forcing takeover.
 
 ### 2.7 `recyclingCenters` — conditional directory
 

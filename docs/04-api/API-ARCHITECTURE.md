@@ -35,9 +35,10 @@ Notation: **Success** gives a high-level result; **Errors** are possible represe
 | `POST /api/v1/auth/google` | Initiate/complete Google login | Guest | Provider callback/credential; exact protocol TBD | Auth result/token | 400/401 provider failure; 500 | FR-014, UC-002 |
 | `POST /api/v1/auth/logout` | End authenticated session/token lifecycle | Customer, Operator, Admin | Auth context; body TBD | Logout result | 401; 500 | FR-009, FR-014, UC-002 |
 | `POST /api/v1/admin/operators` | Admin creates Operator with temporary password | Admin | Full name, email, phone, temporary password | Created Operator summary | 400; 401/403; 409 duplicate email; 500 | FR-015, FR-039, UC-009 |
-| `GET /api/v1/admin/operators` | List Operators | Admin | Optional pagination/filter parameters; exact filters TBD | Operator list and page metadata | 401/403; 400; 500 | FR-039, FR-065, UC-009, UC-015 |
+| `GET /api/v1/admin/operators` | List Operators with Better Auth and lifecycle status | Admin | Optional pagination/filter parameters; status values `active`, `banned`, `deactivating`, or `inactive` | Operator list and page metadata; `isActive` is false unless both auth and lifecycle permit assignments | 401/403; 400; 503 if lifecycle status lookup fails | FR-039, FR-065, UC-009, UC-015 |
 | `GET /api/v1/admin/operators/{operatorId}` | View Operator details, assignments/statistics as documented | Admin | Path identifier | Operator detail summary | 401/403; 404; 500 | FR-039, UC-009 |
 | `PATCH /api/v1/admin/operators/{operatorId}` | Update Operator information/activation | Admin | Allowed profile and activation fields; exact field rules TBD | Updated Operator summary | 400; 401/403; 404; 409 if lifecycle restriction; 500 | FR-039, BR-010, UC-009 |
+| `PATCH /api/v1/admin/operators/{operatorId}/deactivate` | Deactivate an Operator and unassign eligible requests | Admin | Operator identifier | Inactive Operator after request unassignment is confirmed | 401/403; 404; 409 if a conflicting lifecycle operation is active; 503 if deactivation needs retry/reconciliation | FR-039, BR-010 |
 | `DELETE /api/v1/admin/operators/{operatorId}` | Delete unused Operator only | Admin | Path identifier | Deletion result | 401/403; 404; 409 if existing collection records; 500 | FR-039, BR-010, UC-009 |
 
 Operator creation is Admin-only; public registration cannot select privileged roles, and users cannot change their own role (FR-013, FR-015, BR-006–BR-009). Secure initial Admin setup route/procedure is **TBD** and is not specified here.
@@ -90,9 +91,13 @@ Only active areas are eligible for new requests (BR-015). Treatment of existing 
 | `POST /api/v1/collection-requests/{requestId}/cancellation` | Customer cancellation when allowed | Customer | Optional reason/body TBD | Updated status `CANCELLED` | 401; 403 ownership; 404; 409 if status outside `REQUESTED`, `APPROVED`, `SCHEDULED`; 500 | FR-026, FR-045–FR-046, UC-003, BR-022–BR-024 |
 | `GET /api/v1/admin/collection-requests` | List/search/filter all requests | Admin | Request number/Customer name search; request/payment status filters; paging/sort TBD | Matching request list | 400; 401/403; 500 | FR-041, FR-064–FR-065, UC-004, UC-015 |
 | `GET /api/v1/admin/collection-requests/{requestId}` | View any request details | Admin | Path identifier | Request detail | 401/403; 404; 500 | FR-041, UC-004 |
-| `POST /api/v1/admin/collection-requests/{requestId}/approval` | Approve and assign active Operator | Admin | Active operator identifier | Request status `APPROVED`; assignment result | 400 invalid/inactive operator; 401/403; 404; 409 invalid status; 500 | FR-042, FR-045–FR-046, UC-004, BR-025–BR-028 |
-| `POST /api/v1/admin/collection-requests/{requestId}/rejection` | Reject before collection starts | Admin | Rejection reason (required) | Status `REJECTED`, saved reason | 400 missing reason; 401/403; 404; 409 if collection started; 500 | FR-043, FR-045–FR-046, UC-004, BR-029–BR-030 |
-| `POST /api/v1/admin/collection-requests/{requestId}/reassignment` | Reassign Operator before collection starts | Admin | Active Operator identifier | Updated assignment | 400 invalid/inactive operator; 401/403; 404; 409 after cutoff; 500 | FR-043, UC-004, BR-028–BR-030 |
+| `POST /api/v1/admin/collection-requests/{requestId}/approve` | Atomically approve and make the first assignment | Admin | `{ "operatorId": "..." }` | `APPROVED`, current Operator and appended assignment history | 400 invalid body; 401/403; 404; 409 inactive Operator or lifecycle conflict; 503 Operator verification unavailable | FR-042, FR-045–FR-046, UC-004, BR-025–BR-028 |
+| `POST /api/v1/admin/collection-requests/{requestId}/schedule` | Schedule an approved request without changing its assigned Operator or pickup preferences | Admin | No fields | `SCHEDULED`; updated Admin request details | 400 unexpected body fields; 401/403; 404; 409 invalid lifecycle/assignment/Operator state; 503 if transaction support is unavailable | FR-042, UC-004 |
+| `POST /api/v1/admin/collection-requests/{requestId}/reject` | Reject a `REQUESTED` request and save reason | Admin | `{ "reason": "..." }` (trimmed, required, max 500 characters) | `REJECTED`, rejection details | 400 invalid reason; 401/403; 404; 409 lifecycle conflict | FR-043, FR-045–FR-046, UC-004, BR-029–BR-030 |
+| `POST /api/v1/admin/collection-requests/{requestId}/reassign` | Reassign before collection starts | Admin | `{ "operatorId": "...", "reason": "..." }` (reason max 500 characters) | Existing request status, updated Operator and appended history | 400 invalid body; 401/403; 404; 409 inactive Operator, collection started, or lifecycle conflict; 503 Operator verification unavailable | FR-043, UC-004, BR-028–BR-030 |
+| `POST /api/v1/admin/collection-requests/{requestId}/notifications/retry` | Retry pending persisted in-app notification events for this request | Admin | Request identifier | Number of notification events persisted | 401/403; 404; 503 retry failed | FR-057–FR-058 |
+
+Admin details include current Operator ID, assignment history, rejection details and collection-start timestamp. Request deletion is intentionally unavailable.
 
 Customer cancellation conditions and assignment/rejection constraints follow the documented statuses; what precisely constitutes “collection starts,” Admin cancellation, and cancellation-reason behavior remain **TBD**.
 
@@ -102,6 +107,7 @@ Customer cancellation conditions and assignment/rejection constraints follow the
 |---|---|---|---|---|---|---|
 | `GET /api/v1/operator/assignments` | List requests assigned to the authenticated Operator | Operator | Optional search/filter/sort/page (exact supported fields TBD) | Only assigned requests and page metadata | 400; 401/403; 500 | FR-030, FR-065, UC-005, UC-015 |
 | `GET /api/v1/operator/assignments/{requestId}` | View assigned request information | Operator | Path identifier | Request and pickup details | 401; 403/404 if not assigned; 500 | FR-030–FR-031, UC-005 |
+| `POST /api/v1/operator/collection-requests/{requestId}/start` | Mark collection as started for the currently assigned Operator | Operator | Request identifier | Set-once `collectionStartedAt`; request status remains `SCHEDULED` | 401/403; 404; 409 if not assigned, already started, or lifecycle is not `SCHEDULED` | FR-031, BR-031 |
 
 The assignment states assignment management is by Admin, while Operator handles only assigned requests; explicit Admin assignment actions are in the Collection Requests group above. These read endpoints do not grant an Operator access to another Operator's records.
 
@@ -140,10 +146,11 @@ Validate `Recyclable Weight + Non-Recyclable Weight = Actual Collected Weight` f
 
 | Method and path | Purpose | Allowed roles | High-level input | Success | Possible errors | Trace |
 |---|---|---|---|---|---|---|
-| `GET /api/v1/notifications` | Retrieve current user's in-app notifications | Customer, Operator, Admin | Optional page/cursor; read-state filter only if defined (TBD) | Notifications associated with the authenticated user | 400; 401; 500 | FR-057–FR-058, UC-011 |
-| `PATCH /api/v1/notifications/{notificationId}` | Change notification read state, if approved | Customer, Operator, Admin | Read/unread value | Updated notification | 400; 401; 403/404 ownership; 500 | FR-058, UC-011 |
+| `GET /api/v1/notifications` | Retrieve current user's in-app notifications, newest first | Customer, Operator, Admin | Optional `page` and `limit` (default 1 and 20; max limit 100) | Own notifications and pagination metadata | 400; 401; 500 | FR-057–FR-058, UC-011 |
+| `PATCH /api/v1/notifications/{notificationId}/read` | Mark one owned notification as read | Customer, Operator, Admin | Notification identifier | Updated notification | 400; 401; 404 for missing/non-owned notification; 500 | FR-058, UC-011 |
+| `PATCH /api/v1/notifications/read-all` | Mark all of the authenticated user's notifications as read | Customer, Operator, Admin | No body | Modified count | 401; 500 | FR-058, UC-011 |
 
-Basic in-app event notifications are required and ordinary retrieval is sufficient; WebSockets are not required. Read/unread behavior is not settled, so the update endpoint is conditional and its inclusion requires confirmation.
+Notifications are persisted in-app only; no email, SMS, or push delivery is performed. Request mutation and notification intent are stored together in the request document. A server-started periodic worker claims a bounded batch of due outbox events, with expiring claims, capped exponential retry delay, and the unique recipient/event index providing idempotency; the Admin retry endpoint remains a request-scoped fallback. Shutdown waits for the active batch.
 
 ### 3.11 Admin Dashboard and Reports
 
