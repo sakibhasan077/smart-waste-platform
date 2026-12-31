@@ -9,6 +9,7 @@ import type {
   CollectionRequest,
   CollectionRequestRecord,
   CollectionRequestRepository,
+  NotificationOutboxEvent,
   RequestSubmission,
   RequestSubmissionRecord,
   RequestSubmissionTakeoverInput,
@@ -18,6 +19,7 @@ import type {
   ServiceAreaCatalogRecord,
   WasteImageRecord,
 } from "./collection-request.interface.js";
+import type { OperatorLockContext } from "../operator/operator-lifecycle.service.js";
 
 export const TEST_NOW = new Date("2026-12-30T06:00:00.000Z");
 export const TEST_PICKUP_DATE = "2026-12-31";
@@ -407,10 +409,245 @@ export const createFakeRepository = () => {
       [...state.requests.values()].filter((request) =>
         matchesFilter(request, filter),
       ).length,
+
+    approveRequest: async (input) => {
+      const request = state.requests.get(input.requestId);
+      if (
+        !request ||
+        request.requestStatus !== "REQUESTED" ||
+        (request.operatorId ?? null) !== null
+      ) {
+        return null;
+      }
+      request.requestStatus = "APPROVED";
+      request.operatorId = input.operatorId;
+      request.assignmentHistory = [
+        ...(request.assignmentHistory ?? []),
+        {
+          action: "ASSIGNED",
+          previousOperatorId: null,
+          operatorId: input.operatorId,
+          changedBy: input.changedBy,
+          reason: null,
+          createdAt: input.now,
+        },
+      ];
+      request.notificationOutbox = [
+        ...(request.notificationOutbox ?? []),
+        ...input.notifications,
+      ];
+      return cloneRequest(request);
+    },
+
+    scheduleRequest: async ({ requestId, operatorId }) => {
+      const request = state.requests.get(requestId);
+      if (
+        !request ||
+        request.requestStatus !== "APPROVED" ||
+        request.operatorId !== operatorId
+      ) {
+        return null;
+      }
+      request.requestStatus = "SCHEDULED";
+      return cloneRequest(request);
+    },
+
+    reassignRequest: async (input) => {
+      const request = state.requests.get(input.requestId);
+      if (
+        !request ||
+        request.requestStatus !== input.expectedStatus ||
+        (request.operatorId ?? null) !== input.expectedOperatorId ||
+        request.collectionStartedAt
+      ) {
+        return null;
+      }
+      request.operatorId = input.operatorId;
+      request.assignmentHistory = [
+        ...(request.assignmentHistory ?? []),
+        {
+          action: "REASSIGNED",
+          previousOperatorId: input.expectedOperatorId,
+          operatorId: input.operatorId,
+          changedBy: input.changedBy,
+          reason: input.reason,
+          createdAt: input.now,
+        },
+      ];
+      request.notificationOutbox = [
+        ...(request.notificationOutbox ?? []),
+        ...input.notifications,
+      ];
+      return cloneRequest(request);
+    },
+
+    rejectRequest: async (input) => {
+      const request = state.requests.get(input.requestId);
+      if (!request || request.requestStatus !== "REQUESTED") return null;
+      request.requestStatus = "REJECTED";
+      request.rejection = {
+        reason: input.reason,
+        rejectedBy: input.changedBy,
+        rejectedAt: input.now,
+      };
+      request.notificationOutbox = [
+        ...(request.notificationOutbox ?? []),
+        ...input.notifications,
+      ];
+      return cloneRequest(request);
+    },
+
+    startCollection: async (input) => {
+      const request = state.requests.get(input.requestId);
+      if (
+        !request ||
+        request.requestStatus !== "SCHEDULED" ||
+        request.operatorId !== input.operatorId ||
+        request.collectionStartedAt
+      ) {
+        return null;
+      }
+      request.collectionStartedAt = input.now;
+      return cloneRequest(request);
+    },
+
+    unassignRequests: async ({ operatorId, changedBy, now }) => {
+      let count = 0;
+      for (const request of state.requests.values()) {
+        if (
+          request.operatorId !== operatorId ||
+          ![
+            "APPROVED",
+            "SCHEDULED",
+            "COLLECTED",
+            "AWAITING_PAYMENT",
+            "PAID",
+          ].includes(request.requestStatus)
+        ) {
+          continue;
+        }
+        request.operatorId = null;
+        request.assignmentHistory = [
+          ...(request.assignmentHistory ?? []),
+          {
+            action: "UNASSIGNED",
+            previousOperatorId: operatorId,
+            operatorId: null,
+            changedBy,
+            reason: "Operator deactivated",
+            createdAt: now,
+          },
+        ];
+        count += 1;
+      }
+      return count;
+    },
+
+    countEligibleAssignedRequests: async (operatorId) =>
+      [...state.requests.values()].filter(
+        (request) =>
+          request.operatorId === operatorId &&
+          [
+            "APPROVED",
+            "SCHEDULED",
+            "COLLECTED",
+            "AWAITING_PAYMENT",
+            "PAID",
+          ].includes(request.requestStatus),
+      ).length,
+
+    getPendingNotificationEvents: async (requestId) => {
+      const request = state.requests.get(requestId);
+      return (request?.notificationOutbox ?? [])
+        .filter((event) => event.deliveredAt === undefined)
+        .map((event): NotificationOutboxEvent => ({ ...event }));
+    },
+
+    claimPendingNotificationEvent: async ({
+      now,
+      claimToken,
+      claimExpiresAt,
+      requestId,
+    }) => {
+      const requests = requestId
+        ? [state.requests.get(requestId)].filter(
+            (request): request is CollectionRequestRecord =>
+              request !== undefined,
+          )
+        : [...state.requests.values()];
+      for (const request of requests) {
+        const event = request.notificationOutbox?.find(
+          (candidate) =>
+            candidate.deliveredAt === undefined &&
+            (!candidate.nextRetryAt || candidate.nextRetryAt <= now) &&
+            (!candidate.claimExpiresAt || candidate.claimExpiresAt <= now),
+        );
+        if (!event) continue;
+        event.claimToken = claimToken;
+        event.claimExpiresAt = claimExpiresAt;
+        event.attempts = (event.attempts ?? 0) + 1;
+        return { requestId: String(request._id), event: { ...event } };
+      }
+      return null;
+    },
+
+    markNotificationEventDelivered: async (
+      requestId,
+      eventKey,
+      claimToken,
+      deliveredAt,
+    ) => {
+      const event = state.requests
+        .get(requestId)
+        ?.notificationOutbox?.find(
+          (candidate) =>
+            candidate.eventKey === eventKey &&
+            candidate.claimToken === claimToken &&
+            candidate.deliveredAt === undefined,
+        );
+      if (!event) return false;
+      event.deliveredAt = deliveredAt;
+      delete event.claimToken;
+      delete event.claimExpiresAt;
+      delete event.nextRetryAt;
+      return true;
+    },
+
+    releaseNotificationEventClaim: async (
+      requestId,
+      eventKey,
+      claimToken,
+      nextRetryAt,
+    ) => {
+      const event = state.requests
+        .get(requestId)
+        ?.notificationOutbox?.find(
+          (candidate) =>
+            candidate.eventKey === eventKey &&
+            candidate.claimToken === claimToken &&
+            candidate.deliveredAt === undefined,
+        );
+      if (!event) return false;
+      event.nextRetryAt = nextRetryAt;
+      delete event.claimToken;
+      delete event.claimExpiresAt;
+      return true;
+    },
   };
 
   return { repo, state, counters, hooks };
 };
+
+const cloneRequest = (request: CollectionRequestRecord): CollectionRequestRecord => ({
+  ...request,
+  _id: new Types.ObjectId(String(request._id)),
+  items: request.items.map((item) => ({ ...item })),
+  customerSnapshot: { ...request.customerSnapshot },
+  serviceAreaSnapshot: { ...request.serviceAreaSnapshot },
+  assignmentHistory: request.assignmentHistory?.map((event) => ({ ...event })),
+  rejection: request.rejection ? { ...request.rejection } : null,
+  notificationOutbox: request.notificationOutbox?.map((event) => ({ ...event })),
+});
 
 const matchesFilter = (
   request: CollectionRequestRecord,
@@ -455,7 +692,20 @@ export const seedCatalog = (state: {
 
 export const createTestServices = (
   fake: ReturnType<typeof createFakeRepository>,
-  options: { initialNow?: Date } = {},
+  options: {
+    initialNow?: Date;
+    operatorDirectory?: {
+      getUser: (
+        headers: Headers,
+        operatorId: string,
+      ) => Promise<{ id: string; role?: string; banned?: boolean } | null>;
+    };
+    deliverOutbox?: (requestId: string) => Promise<number>;
+    withOperatorLocks?: <T>(
+      operatorIds: string[],
+      operation: (context: OperatorLockContext) => Promise<T>,
+    ) => Promise<T>;
+  } = {},
 ) => {
   let currentNow = options.initialNow ?? TEST_NOW;
   let lockCounter = 0;
@@ -468,6 +718,18 @@ export const createTestServices = (
     sleep: async () => {},
     leaseDurationMs: 30_000,
     reviewTokenTtlMs: 30 * 60 * 1000,
+    ...(options.operatorDirectory
+      ? { operatorDirectory: options.operatorDirectory }
+      : {}),
+    ...(options.deliverOutbox ? { deliverOutbox: options.deliverOutbox } : {}),
+    withOperatorLocks:
+      options.withOperatorLocks ??
+      ((_operatorIds, operation) =>
+        operation({
+          assertOwned: async () => {},
+          setStatus: async () => {},
+          runFenced: (action) => action(),
+        })),
   });
   return {
     services,

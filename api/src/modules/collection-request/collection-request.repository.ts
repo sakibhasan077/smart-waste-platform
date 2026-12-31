@@ -2,6 +2,7 @@ import { Types } from "mongoose";
 import CategoryModel from "../category/category.model.js";
 import ServiceAreaModel from "../service-area/service-area.model.js";
 import CollectionRequestModel from "./collection-request.model.js";
+import { DEACTIVATION_UNASSIGN_STATUSES } from "./collection-request.constants.js";
 import RequestCounterModel from "./request-counter.model.js";
 import RequestSubmissionModel from "./request-submission.model.js";
 import WasteImageModel from "./waste-image.model.js";
@@ -12,6 +13,7 @@ import type {
   CollectionRequest,
   CollectionRequestRecord,
   CollectionRequestRepository,
+  NotificationOutboxEvent,
   RequestSubmission,
   RequestSubmissionRecord,
   RequestSubmissionTakeoverInput,
@@ -347,6 +349,290 @@ export const createCollectionRequestRepository =
 
       countRequests: async (filter: AdminRequestListFilter) =>
         CollectionRequestModel.countDocuments(filter).exec(),
+
+      approveRequest: async ({
+        requestId,
+        operatorId,
+        changedBy,
+        now,
+        notifications,
+        session,
+      }) => {
+        const request = await CollectionRequestModel.findOneAndUpdate(
+          { _id: requestId, requestStatus: "REQUESTED", operatorId: null },
+          {
+            $set: { requestStatus: "APPROVED", operatorId },
+            $push: {
+              assignmentHistory: {
+                action: "ASSIGNED",
+                previousOperatorId: null,
+                operatorId,
+                changedBy,
+                reason: null,
+                createdAt: now,
+              },
+              notificationOutbox: { $each: notifications },
+            },
+          },
+          { new: true, runValidators: true, session },
+        )
+          .select("+notificationOutbox")
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      scheduleRequest: async ({ requestId, operatorId, session }) => {
+        const query = CollectionRequestModel.findOneAndUpdate(
+          {
+            _id: requestId,
+            requestStatus: "APPROVED",
+            operatorId,
+          },
+          { $set: { requestStatus: "SCHEDULED" } },
+          { new: true, runValidators: true, session },
+        )
+          .lean()
+          .select("+notificationOutbox");
+        const request = await query.exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      reassignRequest: async ({
+        requestId,
+        expectedOperatorId,
+        expectedStatus,
+        operatorId,
+        changedBy,
+        reason,
+        now,
+        notifications,
+        session,
+      }) => {
+        const request = await CollectionRequestModel.findOneAndUpdate(
+          {
+            _id: requestId,
+            requestStatus: expectedStatus,
+            operatorId: expectedOperatorId,
+            collectionStartedAt: null,
+          },
+          {
+            $set: { operatorId },
+            $push: {
+              assignmentHistory: {
+                action: "REASSIGNED",
+                previousOperatorId: expectedOperatorId,
+                operatorId,
+                changedBy,
+                reason,
+                createdAt: now,
+              },
+              notificationOutbox: { $each: notifications },
+            },
+          },
+          { new: true, runValidators: true, session },
+        )
+          .select("+notificationOutbox")
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      rejectRequest: async ({
+        requestId,
+        changedBy,
+        reason,
+        now,
+        notifications,
+        session,
+      }) => {
+        const request = await CollectionRequestModel.findOneAndUpdate(
+          { _id: requestId, requestStatus: "REQUESTED" },
+          {
+            $set: {
+              requestStatus: "REJECTED",
+              rejection: { reason, rejectedBy: changedBy, rejectedAt: now },
+            },
+            $push: { notificationOutbox: { $each: notifications } },
+          },
+          { new: true, runValidators: true, session },
+        )
+          .select("+notificationOutbox")
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      startCollection: async ({ requestId, operatorId, now, session }) => {
+        const request = await CollectionRequestModel.findOneAndUpdate(
+          {
+            _id: requestId,
+            requestStatus: "SCHEDULED",
+            operatorId,
+            collectionStartedAt: null,
+          },
+          { $set: { collectionStartedAt: now } },
+          { new: true, runValidators: true, session },
+        )
+          .lean()
+          .exec();
+        return (request as unknown as CollectionRequestRecord | null) ?? null;
+      },
+
+      unassignRequests: async ({ operatorId, changedBy, now, session }) => {
+        const result = await CollectionRequestModel.updateMany(
+          {
+            operatorId,
+            requestStatus: { $in: DEACTIVATION_UNASSIGN_STATUSES },
+          },
+          {
+            $set: { operatorId: null },
+            $push: {
+              assignmentHistory: {
+                action: "UNASSIGNED",
+                previousOperatorId: operatorId,
+                operatorId: null,
+                changedBy,
+                reason: "Operator deactivated",
+                createdAt: now,
+              },
+            },
+          },
+          { runValidators: true, session },
+        ).exec();
+        return result.modifiedCount;
+      },
+
+      countEligibleAssignedRequests: (operatorId, session) =>
+        CollectionRequestModel.countDocuments({
+          operatorId,
+          requestStatus: { $in: DEACTIVATION_UNASSIGN_STATUSES },
+        })
+          .session(session ?? null)
+          .exec(),
+
+      getPendingNotificationEvents: async (requestId) => {
+        const request = await CollectionRequestModel.findById(requestId)
+          .select("+notificationOutbox")
+          .lean()
+          .exec();
+        const record = request as unknown as CollectionRequestRecord | null;
+        return (record?.notificationOutbox ?? []).filter(
+          (event) => event.deliveredAt === undefined,
+        );
+      },
+
+      claimPendingNotificationEvent: async ({
+        now,
+        claimToken,
+        claimExpiresAt,
+        requestId,
+      }) => {
+        const eligibleEvent = {
+          deliveredAt: { $exists: false },
+          $and: [
+            {
+              $or: [
+                { nextRetryAt: { $exists: false } },
+                { nextRetryAt: { $lte: now } },
+              ],
+            },
+            {
+              $or: [
+                { claimExpiresAt: { $exists: false } },
+                { claimExpiresAt: { $lte: now } },
+              ],
+            },
+          ],
+        };
+        const filter = {
+          ...(requestId ? { _id: requestId } : {}),
+          notificationOutbox: { $elemMatch: eligibleEvent },
+        };
+        const request = await CollectionRequestModel.findOneAndUpdate(
+          filter,
+          {
+            $set: {
+              "notificationOutbox.$.claimToken": claimToken,
+              "notificationOutbox.$.claimExpiresAt": claimExpiresAt,
+            },
+            $inc: { "notificationOutbox.$.attempts": 1 },
+          },
+          {
+            new: true,
+            sort: { createdAt: 1, _id: 1 },
+          },
+        )
+          .select("+notificationOutbox")
+          .lean()
+          .exec();
+        const record = request as unknown as CollectionRequestRecord | null;
+        const event = record?.notificationOutbox?.find(
+          (candidate) => candidate.claimToken === claimToken,
+        );
+        return record && event
+          ? { requestId: String(record._id), event }
+          : null;
+      },
+
+      markNotificationEventDelivered: async (
+        requestId,
+        eventKey,
+        claimToken,
+        deliveredAt,
+      ) => {
+        const result = await CollectionRequestModel.updateOne(
+          {
+            _id: requestId,
+            notificationOutbox: {
+              $elemMatch: {
+                eventKey,
+                claimToken,
+                deliveredAt: { $exists: false },
+              },
+            },
+          },
+          {
+            $set: {
+              "notificationOutbox.$.deliveredAt": deliveredAt,
+            },
+            $unset: {
+              "notificationOutbox.$.claimToken": 1,
+              "notificationOutbox.$.claimExpiresAt": 1,
+              "notificationOutbox.$.nextRetryAt": 1,
+            },
+          },
+        ).exec();
+        return result.modifiedCount === 1;
+      },
+
+      releaseNotificationEventClaim: async (
+        requestId,
+        eventKey,
+        claimToken,
+        nextRetryAt,
+      ) => {
+        const result = await CollectionRequestModel.updateOne(
+          {
+            _id: requestId,
+            notificationOutbox: {
+              $elemMatch: {
+                eventKey,
+                claimToken,
+                deliveredAt: { $exists: false },
+              },
+            },
+          },
+          {
+            $set: { "notificationOutbox.$.nextRetryAt": nextRetryAt },
+            $unset: {
+              "notificationOutbox.$.claimToken": 1,
+              "notificationOutbox.$.claimExpiresAt": 1,
+            },
+          },
+        ).exec();
+        return result.modifiedCount === 1;
+      },
     };
   };
 

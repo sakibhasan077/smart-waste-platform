@@ -13,6 +13,7 @@ import {
   TIME_SLOT_VALUES,
   ADDITIONAL_INSTRUCTIONS_MAX_LENGTH,
   IDEMPOTENCY_KEY_MAX_LENGTH,
+  ASSIGNMENT_ACTIONS,
 } from "./collection-request.constants.js";
 import type { CollectionRequest } from "./collection-request.interface.js";
 
@@ -113,6 +114,44 @@ const requestItemSchema = new Schema(
   { _id: false },
 );
 
+const assignmentHistorySchema = new Schema(
+  {
+    action: { type: String, required: true, enum: ASSIGNMENT_ACTIONS },
+    previousOperatorId: { type: String, default: null },
+    operatorId: { type: String, default: null },
+    changedBy: { type: String, required: true, trim: true },
+    reason: { type: String, default: null, trim: true, maxlength: 500 },
+    createdAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+const rejectionSchema = new Schema(
+  {
+    reason: { type: String, required: true, trim: true, maxlength: 500 },
+    rejectedBy: { type: String, required: true, trim: true },
+    rejectedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
+const notificationOutboxSchema = new Schema(
+  {
+    eventKey: { type: String, required: true, trim: true },
+    recipientId: { type: String, required: true, trim: true },
+    type: { type: String, required: true, trim: true },
+    title: { type: String, required: true, trim: true },
+    message: { type: String, required: true, trim: true },
+    createdAt: { type: Date, required: true },
+    deliveredAt: { type: Date },
+    attempts: { type: Number, required: true, default: 0, min: 0 },
+    nextRetryAt: { type: Date },
+    claimToken: { type: String },
+    claimExpiresAt: { type: Date },
+  },
+  { _id: false },
+);
+
 const collectionRequestSchema = new Schema<CollectionRequest>(
   {
     requestNumber: {
@@ -184,6 +223,27 @@ const collectionRequestSchema = new Schema<CollectionRequest>(
       enum: PAYMENT_STATUSES,
       default: INITIAL_PAYMENT_STATUS,
     },
+    operatorId: {
+      type: String,
+      default: null,
+    },
+    assignmentHistory: {
+      type: [assignmentHistorySchema],
+      default: [],
+    },
+    rejection: {
+      type: rejectionSchema,
+      default: null,
+    },
+    collectionStartedAt: {
+      type: Date,
+      default: null,
+    },
+    notificationOutbox: {
+      type: [notificationOutboxSchema],
+      default: [],
+      select: false,
+    },
     estimatedFee: {
       type: Number,
       required: true,
@@ -211,6 +271,11 @@ const collectionRequestSchema = new Schema<CollectionRequest>(
 collectionRequestSchema.index(
   { requestNumber: 1 },
   { unique: true, name: "unique_request_number" },
+);
+
+collectionRequestSchema.index(
+  { operatorId: 1, requestStatus: 1 },
+  { name: "request_operator_status" },
 );
 
 collectionRequestSchema.index(

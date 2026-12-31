@@ -1,4 +1,5 @@
 import type {
+  AdminCollectionRequestResponse,
   CollectionRequestAdminSummary,
   CollectionRequestItemResponse,
   CollectionRequestRecord,
@@ -6,9 +7,9 @@ import type {
 } from "./collection-request.interface.js";
 
 const toIsoString = (
-  value: Date | string | undefined,
+  value: Date | string | null | undefined,
 ): string | undefined => {
-  if (value === undefined) {
+  if (value === undefined || value === null) {
     return undefined;
   }
   const date = value instanceof Date ? value : new Date(value);
@@ -65,6 +66,28 @@ export const toCollectionRequestResponse = (
   };
 };
 
+export const toAdminCollectionRequestResponse = (
+  record: CollectionRequestRecord,
+): AdminCollectionRequestResponse => {
+  const response = toCollectionRequestResponse(record);
+  return {
+    ...response,
+    operatorId: record.operatorId ?? null,
+    assignmentHistory: (record.assignmentHistory ?? []).map((event) => ({
+      ...event,
+      createdAt: event.createdAt.toISOString(),
+    })),
+    rejection: record.rejection
+      ? {
+          reason: record.rejection.reason,
+          rejectedBy: record.rejection.rejectedBy,
+          rejectedAt: record.rejection.rejectedAt.toISOString(),
+        }
+      : null,
+    collectionStartedAt: toIsoString(record.collectionStartedAt) ?? null,
+  };
+};
+
 export const toAdminRequestSummary = (
   record: CollectionRequestRecord,
 ): CollectionRequestAdminSummary => {
@@ -91,6 +114,7 @@ export const toAdminRequestSummary = (
     estimatedFee: record.estimatedFee,
     currency: record.currency,
     itemCount: record.items.length,
+    operatorId: record.operatorId ?? null,
     ...(createdAt ? { createdAt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
   };

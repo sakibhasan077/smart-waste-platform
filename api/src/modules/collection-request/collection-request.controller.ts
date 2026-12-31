@@ -5,11 +5,38 @@ import sendResponse from "../../utils/sendResponse.js";
 import { ERROR_CODES } from "./collection-request.constants.js";
 import { uploadWasteImage } from "./collection-request.image.service.js";
 import {
+  approveAdminCollectionRequest,
   createCollectionRequest,
   getAdminCollectionRequest,
   listAdminCollectionRequests,
   previewCollectionRequest,
+  reassignAdminCollectionRequest,
+  rejectAdminCollectionRequest,
+  scheduleAdminCollectionRequest,
+  retryAdminRequestNotifications,
+  startOperatorCollection,
 } from "./collection-request.service.js";
+import type { Request } from "express";
+import { isRecord } from "./collection-request.validation.js";
+
+const requireAdminId = (req: Request): string => {
+  if (req.user?.role !== "admin") {
+    throw new AppError(403, "Insufficient permissions", {
+      code: ERROR_CODES.FORBIDDEN,
+    });
+  }
+  return req.user.id;
+};
+
+const getAuthHeaders = (req: Request): Headers => {
+  const authorization = req.get("authorization");
+  if (!authorization || !/^Bearer\s+\S+$/i.test(authorization)) {
+    throw new AppError(401, "Authentication required", {
+      code: ERROR_CODES.AUTH_REQUIRED,
+    });
+  }
+  return new Headers({ authorization });
+};
 
 const requireAuthenticatedUser = (req: Parameters<RequestHandler>[0]) => {
   if (!req.user) {
@@ -98,3 +125,119 @@ export const getAdminCollectionRequestController: RequestHandler = catchAsync(
     });
   },
 );
+
+export const approveAdminCollectionRequestController: RequestHandler =
+  catchAsync(async (req, res) => {
+    const body = req.body;
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== "operatorId")) {
+      throw new AppError(400, "Only operatorId is accepted");
+    }
+    const result = await approveAdminCollectionRequest(
+      getAuthHeaders(req),
+      typeof req.params.requestId === "string" ? req.params.requestId : "",
+      body.operatorId,
+      requireAdminId(req),
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection request approved and assigned successfully",
+      data: result,
+    });
+  });
+
+export const reassignAdminCollectionRequestController: RequestHandler =
+  catchAsync(async (req, res) => {
+    const result = await reassignAdminCollectionRequest(
+      getAuthHeaders(req),
+      typeof req.params.requestId === "string" ? req.params.requestId : "",
+      req.body,
+      requireAdminId(req),
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection request reassigned successfully",
+      data: result,
+    });
+  });
+
+export const createScheduleAdminCollectionRequestController = (
+  scheduleRequest: (
+    headers: Headers,
+    requestId: string,
+  ) => Promise<unknown> = scheduleAdminCollectionRequest,
+): RequestHandler =>
+  catchAsync(async (req, res) => {
+    requireAdminId(req);
+    if (
+      req.body !== undefined &&
+      (!isRecord(req.body) || Object.keys(req.body).length > 0)
+    ) {
+      throw new AppError(400, "Scheduling does not accept request fields");
+    }
+    const result = await scheduleRequest(
+      getAuthHeaders(req),
+      typeof req.params.requestId === "string" ? req.params.requestId : "",
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection request scheduled successfully",
+      data: result,
+    });
+  });
+
+export const scheduleAdminCollectionRequestController =
+  createScheduleAdminCollectionRequestController();
+
+export const rejectAdminCollectionRequestController: RequestHandler =
+  catchAsync(async (req, res) => {
+    const body = req.body;
+    if (!isRecord(body) || Object.keys(body).some((key) => key !== "reason")) {
+      throw new AppError(400, "Only reason is accepted");
+    }
+    const result = await rejectAdminCollectionRequest(
+      typeof req.params.requestId === "string" ? req.params.requestId : "",
+      body.reason,
+      requireAdminId(req),
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection request rejected successfully",
+      data: result,
+    });
+  });
+
+export const startOperatorCollectionController: RequestHandler = catchAsync(
+  async (req, res) => {
+    if (req.user?.role !== "operator") {
+      throw new AppError(403, "Insufficient permissions", {
+        code: ERROR_CODES.FORBIDDEN,
+      });
+    }
+    const requestId =
+      typeof req.params.requestId === "string" ? req.params.requestId : "";
+    const result = await startOperatorCollection(requestId, req.user.id);
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Collection started successfully",
+      data: result,
+    });
+  },
+);
+
+export const retryAdminRequestNotificationsController: RequestHandler =
+  catchAsync(async (req, res) => {
+    const count = await retryAdminRequestNotifications(
+      typeof req.params.requestId === "string" ? req.params.requestId : "",
+    );
+    sendResponse(res, {
+      statusCode: 200,
+      success: true,
+      message: "Pending notifications processed",
+      data: { deliveredCount: count },
+    });
+  });

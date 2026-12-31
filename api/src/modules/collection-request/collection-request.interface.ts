@@ -1,8 +1,9 @@
-import type { Types } from "mongoose";
+import type { ClientSession, Types } from "mongoose";
 import type {
   ImageStatus,
   PaymentStatus,
   RequestStatus,
+  AssignmentAction,
   SubmissionStatus,
   TimeSlot,
 } from "./collection-request.constants.js";
@@ -67,11 +68,71 @@ export interface CollectionRequest {
   additionalInstructions?: string;
   requestStatus: RequestStatus;
   paymentStatus: PaymentStatus;
+  operatorId?: string | null;
+  assignmentHistory?: AssignmentHistoryEvent[];
+  rejection?: RejectionDetails | null;
+  collectionStartedAt?: Date | null;
+  notificationOutbox?: NotificationOutboxEvent[];
   estimatedFee: number;
   currency: "BDT";
   idempotencyKey: string;
   createdAt?: Date;
   updatedAt?: Date;
+}
+
+export interface AssignmentHistoryEvent {
+  action: AssignmentAction;
+  previousOperatorId: string | null;
+  operatorId: string | null;
+  changedBy: string;
+  reason: string | null;
+  createdAt: Date;
+}
+
+export interface RejectionDetails {
+  reason: string;
+  rejectedBy: string;
+  rejectedAt: Date;
+}
+
+export interface NotificationOutboxEvent {
+  eventKey: string;
+  recipientId: string;
+  type: string;
+  title: string;
+  message: string;
+  createdAt: Date;
+  deliveredAt?: Date;
+  attempts?: number;
+  nextRetryAt?: Date;
+  claimToken?: string;
+  claimExpiresAt?: Date;
+}
+
+export interface ClaimedNotificationOutboxEvent {
+  requestId: string;
+  event: NotificationOutboxEvent;
+}
+
+export interface NotificationOutboxRepository {
+  claimPendingNotificationEvent(input: {
+    now: Date;
+    claimToken: string;
+    claimExpiresAt: Date;
+    requestId?: string;
+  }): Promise<ClaimedNotificationOutboxEvent | null>;
+  markNotificationEventDelivered(
+    requestId: string,
+    eventKey: string,
+    claimToken: string,
+    deliveredAt: Date,
+  ): Promise<boolean>;
+  releaseNotificationEventClaim(
+    requestId: string,
+    eventKey: string,
+    claimToken: string,
+    nextRetryAt: Date,
+  ): Promise<boolean>;
 }
 
 export interface CollectionRequestRecord extends CollectionRequest {
@@ -200,6 +261,15 @@ export interface CollectionRequestResponse {
   updatedAt?: string;
 }
 
+export interface AdminCollectionRequestResponse extends CollectionRequestResponse {
+  operatorId: string | null;
+  assignmentHistory: Array<
+    Omit<AssignmentHistoryEvent, "createdAt"> & { createdAt: string }
+  >;
+  rejection: Omit<RejectionDetails, "rejectedAt"> & { rejectedAt: string } | null;
+  collectionStartedAt: string | null;
+}
+
 export interface CollectionRequestAdminSummary {
   _id: string;
   requestNumber: string;
@@ -212,6 +282,7 @@ export interface CollectionRequestAdminSummary {
   estimatedFee: number;
   currency: "BDT";
   itemCount: number;
+  operatorId: string | null;
   createdAt?: string;
   updatedAt?: string;
 }
@@ -315,4 +386,71 @@ export interface CollectionRequestRepository {
     options: AdminRequestListFindOptions,
   ): Promise<CollectionRequestRecord[]>;
   countRequests(filter: AdminRequestListFilter): Promise<number>;
+  approveRequest(input: {
+    requestId: string;
+    operatorId: string;
+    changedBy: string;
+    now: Date;
+    notifications: NotificationOutboxEvent[];
+    session?: ClientSession;
+  }): Promise<CollectionRequestRecord | null>;
+  scheduleRequest(input: {
+    requestId: string;
+    operatorId: string;
+    session?: ClientSession;
+  }): Promise<CollectionRequestRecord | null>;
+  reassignRequest(input: {
+    requestId: string;
+    expectedOperatorId: string | null;
+    expectedStatus: "APPROVED" | "SCHEDULED";
+    operatorId: string;
+    changedBy: string;
+    reason: string;
+    now: Date;
+    notifications: NotificationOutboxEvent[];
+    session?: ClientSession;
+  }): Promise<CollectionRequestRecord | null>;
+  rejectRequest(input: {
+    requestId: string;
+    changedBy: string;
+    reason: string;
+    now: Date;
+    notifications: NotificationOutboxEvent[];
+    session?: ClientSession;
+  }): Promise<CollectionRequestRecord | null>;
+  startCollection(input: {
+    requestId: string;
+    operatorId: string;
+    now: Date;
+    session?: ClientSession;
+  }): Promise<CollectionRequestRecord | null>;
+  unassignRequests(input: {
+    operatorId: string;
+    changedBy: string;
+    now: Date;
+    session?: ClientSession;
+  }): Promise<number>;
+  countEligibleAssignedRequests(
+    operatorId: string,
+    session?: ClientSession,
+  ): Promise<number>;
+  getPendingNotificationEvents(requestId: string): Promise<NotificationOutboxEvent[]>;
+  claimPendingNotificationEvent(input: {
+    now: Date;
+    claimToken: string;
+    claimExpiresAt: Date;
+    requestId?: string;
+  }): Promise<ClaimedNotificationOutboxEvent | null>;
+  markNotificationEventDelivered(
+    requestId: string,
+    eventKey: string,
+    claimToken: string,
+    deliveredAt: Date,
+  ): Promise<boolean>;
+  releaseNotificationEventClaim(
+    requestId: string,
+    eventKey: string,
+    claimToken: string,
+    nextRetryAt: Date,
+  ): Promise<boolean>;
 }

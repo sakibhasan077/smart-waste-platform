@@ -10,6 +10,7 @@ import {
 } from "../../middleware/auth.js";
 import globalErrorHandler from "../../middleware/globalErrorHandler.js";
 import { imageUpload } from "../../middleware/image-upload.js";
+import { createScheduleAdminCollectionRequestController } from "./collection-request.controller.js";
 import {
   createAdminCollectionRequestRouter,
   createCollectionRequestRouter,
@@ -79,6 +80,7 @@ const buildAuth = () => {
       },
     },
   };
+
   return createAuthMiddleware(auth);
 };
 
@@ -316,8 +318,15 @@ test("admin collection-request routes are read-only and enforce Admin auth", asy
       data: { requestId: req.params.requestId },
     });
   };
+  const mutationHandler =
+    (name: string): RequestHandler =>
+    (_req, res) => {
+      calls.push(name);
+      res.status(200).json({ success: true, message: `${name} ok`, data: {} });
+    };
 
   const app = express();
+  app.use(express.json());
   app.use(
     "/api/v1/admin/collection-requests",
     createAdminCollectionRequestRouter({
@@ -325,6 +334,20 @@ test("admin collection-request routes are read-only and enforce Admin auth", asy
       verifyAdmin: guards.verifyAdmin,
       listRequests: listHandler,
       getRequest: getHandler,
+      approveRequest: mutationHandler("approve"),
+      scheduleRequest: createScheduleAdminCollectionRequestController(
+        async (headers, scheduleId) => {
+          calls.push("schedule");
+          return {
+            requestId: scheduleId,
+            requestStatus: "SCHEDULED",
+            authorization: headers.get("authorization"),
+          };
+        },
+      ),
+      reassignRequest: mutationHandler("reassign"),
+      rejectRequest: mutationHandler("reject"),
+      retryNotifications: mutationHandler("retryNotifications"),
     }),
   );
   app.use(globalErrorHandler);
@@ -376,17 +399,74 @@ test("admin collection-request routes are read-only and enforce Admin auth", asy
       assert.deepEqual(calls, ["list", "get"]);
     });
 
-    await t.test("does not expose mutation routes", async () => {
-      for (const method of ["POST", "PATCH", "PUT", "DELETE"]) {
-        for (const path of ["/", `/${requestId}`]) {
-          const response = await fetch(`${base}${path}`, {
-            method,
-            headers: { Authorization: "Bearer admin-token" },
+    await t.test("protects management mutations and does not expose deletion", async () => {
+      const actions = [
+        ["approve", `${requestId}/approve`],
+        ["schedule", `${requestId}/schedule`],
+        ["reassign", `${requestId}/reassign`],
+        ["reject", `${requestId}/reject`],
+        ["retryNotifications", `${requestId}/notifications/retry`],
+      ] as const;
+      for (const [name, path] of actions) {
+        const forbidden = await fetch(`${base}/${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer customer-token",
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+        });
+        assert.equal(forbidden.status, 403, name);
+        const allowed = await fetch(`${base}/${path}`, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer admin-token",
+            "Content-Type": "application/json",
+          },
+          body: "{}",
+        });
+        assert.equal(allowed.status, 200, name);
+        if (name === "schedule") {
+          const response = (await allowed.json()) as {
+            data: {
+              requestId: string;
+              requestStatus: string;
+              authorization: string;
+            };
+          };
+          assert.deepEqual(response.data, {
+            requestId,
+            requestStatus: "SCHEDULED",
+            authorization: "Bearer admin-token",
           });
-          assert.equal(response.status, 404, `${method} ${path}`);
         }
       }
-      assert.deepEqual(calls, ["list", "get"]);
+      const invalidScheduleBody = await fetch(
+        `${base}/${requestId}/schedule`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer admin-token",
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ preferredPickupDate: "2030-01-01" }),
+        },
+      );
+      assert.equal(invalidScheduleBody.status, 400);
+      const deletion = await fetch(`${base}/${requestId}`, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer admin-token" },
+      });
+      assert.equal(deletion.status, 404);
+      assert.deepEqual(calls, [
+        "list",
+        "get",
+        "approve",
+        "schedule",
+        "reassign",
+        "reject",
+        "retryNotifications",
+      ]);
     });
   } finally {
     await closeServer(server);

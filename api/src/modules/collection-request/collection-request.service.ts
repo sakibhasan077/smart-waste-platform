@@ -16,9 +16,17 @@ import {
 import { addDecimals, roundDecimalToTwoDecimals } from "./collection-request.decimal.js";
 import { getDhakaDateString } from "./collection-request.date.js";
 import {
+  toAdminCollectionRequestResponse,
   toAdminRequestSummary,
   toCollectionRequestResponse,
 } from "./collection-request.mapper.js";
+import {
+  deliverRequestNotificationOutbox,
+} from "../notification/notification.service.js";
+import {
+  withOperatorLocks,
+  type OperatorLockContext,
+} from "../operator/operator-lifecycle.service.js";
 import { formatRequestNumber } from "./collection-request.number.js";
 import { calculateLineSubtotal } from "./collection-request.pricing.js";
 import {
@@ -33,10 +41,13 @@ import {
 } from "./collection-request.review-token.js";
 import {
   escapeRegex,
+  isRecord,
   isValidObjectIdString,
   normalizeAdminRequestListQuery,
   normalizeCreateRequestInput,
   normalizeIdempotencyKey,
+  normalizeManagementOperatorId,
+  normalizeManagementReason,
   normalizePreviewRequestInput,
 } from "./collection-request.validation.js";
 import type {
@@ -174,6 +185,17 @@ export const computeRequestFingerprint = (
 
 export interface CollectionRequestServiceDependencies {
   repo: CollectionRequestRepository;
+  operatorDirectory?: {
+    getUser: (
+      headers: Headers,
+      operatorId: string,
+    ) => Promise<{ id: string; role?: string; banned?: boolean } | null>;
+  };
+  withOperatorLocks?: <T>(
+    operatorIds: string[],
+    operation: (context: OperatorLockContext) => Promise<T>,
+  ) => Promise<T>;
+  deliverOutbox?: (requestId: string) => Promise<number>;
   reviewTokenSecret?: string;
   now?: () => Date;
   generateLockToken?: () => string;
@@ -198,6 +220,11 @@ export const createCollectionRequestServices = (
   dependencies: CollectionRequestServiceDependencies,
 ) => {
   const repo = dependencies.repo;
+  const runWithOperatorLocks =
+    dependencies.withOperatorLocks ??
+    ((operatorIds, operation) => withOperatorLocks(operatorIds, operation));
+  const deliverOutbox =
+    dependencies.deliverOutbox ?? deliverRequestNotificationOutbox;
   const reviewTokenSecret =
     dependencies.reviewTokenSecret ??
     deriveReviewTokenSecret(env.BETTER_AUTH_SECRET);
@@ -1076,7 +1103,7 @@ export const createCollectionRequestServices = (
 
   const getAdminRequest = async (
     requestId: string,
-  ): Promise<ReturnType<typeof toCollectionRequestResponse>> => {
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
     if (!isValidObjectIdString(requestId)) {
       throw new AppError(400, "Invalid request ID", {
         code: ERROR_CODES.VALIDATION_ERROR,
@@ -1091,7 +1118,381 @@ export const createCollectionRequestServices = (
         code: ERROR_CODES.REQUEST_NOT_FOUND,
       });
     }
-    return toCollectionRequestResponse(request);
+    return toAdminCollectionRequestResponse(request);
+  };
+
+  const ensureActiveOperator = async (
+    headers: Headers,
+    rawOperatorId: unknown,
+  ): Promise<string> => {
+    const operatorId = normalizeManagementOperatorId(rawOperatorId);
+    const operatorDirectory =
+      dependencies.operatorDirectory ??
+      (await import("../operator/operator.auth-instance.js")).operatorAuthGateway;
+    let operator: Awaited<ReturnType<typeof operatorDirectory.getUser>>;
+    try {
+      operator = await operatorDirectory.getUser(headers, operatorId);
+    } catch {
+      throw new AppError(503, "Operator status verification unavailable", {
+        code: ERROR_CODES.INTERNAL_ERROR,
+      });
+    }
+    if (!operator || operator.role !== "operator") {
+      throw new AppError(404, "Operator not found", {
+        code: ERROR_CODES.OPERATOR_NOT_FOUND,
+      });
+    }
+    if (operator.banned !== false) {
+      throw new AppError(409, "Operator is inactive", {
+        code: ERROR_CODES.OPERATOR_INACTIVE,
+      });
+    }
+    return operatorId;
+  };
+
+  const managementConflict = (): AppError =>
+    new AppError(409, "Collection request lifecycle changed; refresh and retry", {
+      code: ERROR_CODES.REQUEST_CONFLICT,
+    });
+
+  const requireRequestId = (requestId: string): void => {
+    if (!isValidObjectIdString(requestId)) {
+      throw new AppError(400, "Invalid request ID", {
+        code: ERROR_CODES.VALIDATION_ERROR,
+      });
+    }
+  };
+
+  const deliverOutboxBestEffort = async (requestId: string): Promise<void> => {
+    try {
+      await deliverOutbox(requestId);
+    } catch (error) {
+      console.error("Collection request notification outbox remains pending", {
+        requestId,
+        errorName: error instanceof Error ? error.name : "UnknownError",
+      });
+    }
+  };
+
+  const approveRequest = async (
+    headers: Headers,
+    requestId: string,
+    operatorValue: unknown,
+    adminId: string,
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
+    requireRequestId(requestId);
+    const operatorId = normalizeManagementOperatorId(operatorValue);
+    const request = await runWithOperatorLocks([operatorId], async (lock) => {
+      await ensureActiveOperator(headers, operatorId);
+      const current = await runRepository(
+        () => repo.findRequestById(requestId),
+        "Failed to retrieve collection request",
+      );
+      if (!current) {
+        throw new AppError(404, "Collection request not found", {
+          code: ERROR_CODES.REQUEST_NOT_FOUND,
+        });
+      }
+      const now = clock();
+      const eventId = randomUUID();
+      const request = await lock.runFenced((session) =>
+        runRepository(
+          () =>
+            repo.approveRequest({
+              requestId,
+              operatorId,
+              changedBy: adminId,
+              now,
+              session,
+              notifications: [
+                {
+                  eventKey: `${requestId}:${eventId}:customer`,
+                  recipientId: current.customerId,
+                  type: "REQUEST_APPROVED",
+                  title: "Collection request approved",
+                  message: "Your collection request has been approved.",
+                  createdAt: now,
+                },
+                {
+                  eventKey: `${requestId}:${eventId}:operator`,
+                  recipientId: operatorId,
+                  type: "REQUEST_ASSIGNED",
+                  title: "Collection request assigned",
+                  message: "A collection request has been assigned to you.",
+                  createdAt: now,
+                },
+              ],
+            }),
+          "Failed to approve collection request",
+        ),
+      );
+      if (!request) {
+        const existing = await runRepository(
+          () => repo.findRequestById(requestId),
+          "Failed to retrieve collection request",
+        );
+        if (!existing) {
+          throw new AppError(404, "Collection request not found", {
+            code: ERROR_CODES.REQUEST_NOT_FOUND,
+          });
+        }
+        throw managementConflict();
+      }
+      return request;
+    });
+    await deliverOutboxBestEffort(requestId);
+    return toAdminCollectionRequestResponse(request);
+  };
+
+  const scheduleRequest = async (
+    headers: Headers,
+    requestId: string,
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
+    requireRequestId(requestId);
+    const current = await runRepository(
+      () => repo.findRequestById(requestId),
+      "Failed to retrieve collection request",
+    );
+    if (!current) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    if (
+      current.requestStatus !== "APPROVED" ||
+      typeof current.operatorId !== "string" ||
+      !current.operatorId
+    ) {
+      throw managementConflict();
+    }
+
+    const operatorId = current.operatorId;
+    const scheduled = await runWithOperatorLocks([operatorId], async (lock) => {
+      const latest = await runRepository(
+        () => repo.findRequestById(requestId),
+        "Failed to retrieve collection request",
+      );
+      if (!latest) {
+        throw new AppError(404, "Collection request not found", {
+          code: ERROR_CODES.REQUEST_NOT_FOUND,
+        });
+      }
+      if (
+        latest.requestStatus !== "APPROVED" ||
+        latest.operatorId !== operatorId
+      ) {
+        throw managementConflict();
+      }
+      await ensureActiveOperator(headers, operatorId);
+      const request = await lock.runFenced((session) =>
+        runRepository(
+          () => repo.scheduleRequest({ requestId, operatorId, session }),
+          "Failed to schedule collection request",
+        ),
+      );
+      if (!request) throw managementConflict();
+      return request;
+    });
+    return toAdminCollectionRequestResponse(scheduled);
+  };
+
+  const reassignRequest = async (
+    headers: Headers,
+    requestId: string,
+    input: unknown,
+    adminId: string,
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
+    requireRequestId(requestId);
+    if (!isRecord(input)) throw new AppError(400, "Request body is required");
+    for (const key of Object.keys(input)) {
+      if (key !== "operatorId" && key !== "reason") {
+        throw new AppError(400, `Unsupported request field: ${key}`);
+      }
+    }
+    const operatorId = normalizeManagementOperatorId(input.operatorId);
+    const reason = normalizeManagementReason(input.reason);
+    const existing = await runRepository(
+      () => repo.findRequestById(requestId),
+      "Failed to retrieve collection request",
+    );
+    if (!existing) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    if (existing.operatorId === operatorId) {
+      throw new AppError(409, "Operator is already assigned to this request", {
+        code: ERROR_CODES.REQUEST_CONFLICT,
+      });
+    }
+    if (
+      existing.requestStatus !== "APPROVED" &&
+      existing.requestStatus !== "SCHEDULED"
+    ) {
+      throw managementConflict();
+    }
+    const expectedStatus =
+      existing.requestStatus === "APPROVED" ? "APPROVED" : "SCHEDULED";
+    const operatorLocks = [
+      operatorId,
+      ...(existing.operatorId ? [existing.operatorId] : []),
+    ];
+    const updated = await runWithOperatorLocks(operatorLocks, async (lock) => {
+      await ensureActiveOperator(headers, operatorId);
+      const now = clock();
+      const eventId = randomUUID();
+      const notifications = [
+        {
+          eventKey: `${requestId}:${eventId}:new-operator`,
+          recipientId: operatorId,
+          type: "REQUEST_ASSIGNED",
+          title: "Collection request assigned",
+          message: "A collection request has been assigned to you.",
+          createdAt: now,
+        },
+        ...(existing.operatorId
+          ? [
+              {
+                eventKey: `${requestId}:${eventId}:previous-operator`,
+                recipientId: existing.operatorId,
+                type: "REQUEST_REASSIGNED",
+                title: "Collection request reassigned",
+                message: "This collection request has been reassigned.",
+                createdAt: now,
+              },
+            ]
+          : []),
+      ];
+      const updated = await lock.runFenced((session) =>
+        runRepository(
+          () =>
+            repo.reassignRequest({
+              requestId,
+              expectedOperatorId: existing.operatorId ?? null,
+              expectedStatus,
+              operatorId,
+              changedBy: adminId,
+              reason,
+              now,
+              session,
+              notifications,
+            }),
+          "Failed to reassign collection request",
+        ),
+      );
+      if (!updated) throw managementConflict();
+      return updated;
+    });
+    await deliverOutboxBestEffort(requestId);
+    return toAdminCollectionRequestResponse(updated);
+  };
+
+  const rejectRequest = async (
+    requestId: string,
+    rawReason: unknown,
+    adminId: string,
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
+    requireRequestId(requestId);
+    const current = await runRepository(
+      () => repo.findRequestById(requestId),
+      "Failed to retrieve collection request",
+    );
+    if (!current) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    const reason = normalizeManagementReason(rawReason);
+    const now = clock();
+    const eventId = randomUUID();
+    const updated = await runRepository(
+      () =>
+        repo.rejectRequest({
+          requestId,
+          changedBy: adminId,
+          reason,
+          now,
+          notifications: [
+            {
+              eventKey: `${requestId}:${eventId}:customer`,
+              recipientId: current.customerId,
+              type: "REQUEST_REJECTED",
+              title: "Collection request rejected",
+              message: `Your collection request was rejected. Reason: ${reason}`,
+              createdAt: now,
+            },
+          ],
+        }),
+      "Failed to reject collection request",
+    );
+    if (!updated) {
+      const existing = await runRepository(
+        () => repo.findRequestById(requestId),
+        "Failed to retrieve collection request",
+      );
+      if (!existing) {
+        throw new AppError(404, "Collection request not found", {
+          code: ERROR_CODES.REQUEST_NOT_FOUND,
+        });
+      }
+      throw managementConflict();
+    }
+    await deliverOutboxBestEffort(requestId);
+    return toAdminCollectionRequestResponse(updated);
+  };
+
+  const startCollection = async (
+    requestId: string,
+    operatorId: string,
+  ): Promise<ReturnType<typeof toAdminCollectionRequestResponse>> => {
+    requireRequestId(requestId);
+    return runWithOperatorLocks([operatorId], async (lock) => {
+      const updated = await lock.runFenced((session) =>
+        runRepository(
+          () =>
+            repo.startCollection({
+              requestId,
+              operatorId,
+              now: clock(),
+              session,
+            }),
+          "Failed to start collection",
+        ),
+      );
+      if (!updated) {
+        const existing = await runRepository(
+        () => repo.findRequestById(requestId),
+        "Failed to retrieve collection request",
+        );
+        if (!existing) {
+        throw new AppError(404, "Collection request not found", {
+          code: ERROR_CODES.REQUEST_NOT_FOUND,
+        });
+        }
+        throw managementConflict();
+      }
+      return toAdminCollectionRequestResponse(updated);
+    });
+  };
+
+  const retryRequestNotifications = async (requestId: string): Promise<number> => {
+    requireRequestId(requestId);
+    const request = await runRepository(
+      () => repo.findRequestById(requestId),
+      "Failed to retrieve collection request",
+    );
+    if (!request) {
+      throw new AppError(404, "Collection request not found", {
+        code: ERROR_CODES.REQUEST_NOT_FOUND,
+      });
+    }
+    try {
+      return await deliverOutbox(requestId);
+    } catch {
+      throw new AppError(503, "Notification retry failed; pending events can be retried", {
+        code: ERROR_CODES.INTERNAL_ERROR,
+      });
+    }
   };
 
   return {
@@ -1099,6 +1500,12 @@ export const createCollectionRequestServices = (
     createRequest,
     listAdminRequests,
     getAdminRequest,
+    approveRequest,
+    scheduleRequest,
+    reassignRequest,
+    rejectRequest,
+    startCollection,
+    retryRequestNotifications,
   };
 };
 
@@ -1110,3 +1517,10 @@ export const previewCollectionRequest = defaultServices.preview;
 export const createCollectionRequest = defaultServices.createRequest;
 export const listAdminCollectionRequests = defaultServices.listAdminRequests;
 export const getAdminCollectionRequest = defaultServices.getAdminRequest;
+export const approveAdminCollectionRequest = defaultServices.approveRequest;
+export const scheduleAdminCollectionRequest = defaultServices.scheduleRequest;
+export const reassignAdminCollectionRequest = defaultServices.reassignRequest;
+export const rejectAdminCollectionRequest = defaultServices.rejectRequest;
+export const startOperatorCollection = defaultServices.startCollection;
+export const retryAdminRequestNotifications =
+  defaultServices.retryRequestNotifications;

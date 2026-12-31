@@ -7,6 +7,7 @@ import {
   MAX_PICKUP_DAYS_AHEAD,
   MAX_WEIGHT_DECIMALS,
   MAX_WEIGHT_KG,
+  MANAGEMENT_REASON_MAX_LENGTH,
   MIN_PICKUP_DAYS_AHEAD,
   MIN_WEIGHT_KG,
   PAYMENT_STATUSES,
@@ -318,6 +319,29 @@ export const normalizeIdempotencyKey = (value: unknown): string => {
     });
   }
   return trimmed;
+};
+
+export const normalizeManagementOperatorId = (value: unknown): string => {
+  if (typeof value !== "string" || !value.trim()) {
+    throw validationError("operatorId is required");
+  }
+  return value.trim();
+};
+
+export const normalizeManagementReason = (
+  value: unknown,
+  field = "reason",
+): string => {
+  if (typeof value !== "string" || !value.trim()) {
+    throw validationError(`${field} is required`);
+  }
+  const reason = value.trim();
+  if (reason.length > MANAGEMENT_REASON_MAX_LENGTH) {
+    throw validationError(
+      `${field} must be at most ${MANAGEMENT_REASON_MAX_LENGTH} characters`,
+    );
+  }
+  return reason;
 };
 
 const parsePositiveInteger = (

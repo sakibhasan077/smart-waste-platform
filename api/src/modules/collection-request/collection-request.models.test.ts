@@ -4,6 +4,7 @@ import CollectionRequestModel from "./collection-request.model.js";
 import RequestCounterModel from "./request-counter.model.js";
 import RequestSubmissionModel from "./request-submission.model.js";
 import WasteImageModel from "./waste-image.model.js";
+import NotificationModel from "../notification/notification.model.js";
 
 const hasIndex = (
   model: { schema: { indexes: () => [Record<string, unknown>, Record<string, unknown>][] } },
@@ -79,6 +80,18 @@ test("collection request model defines required unique and lookup indexes", () =
     hasIndex(CollectionRequestModel, { createdAt: -1, _id: -1 }),
     true,
   );
+  assert.equal(
+    hasIndex(CollectionRequestModel, { operatorId: 1, requestStatus: 1 }),
+    true,
+  );
+  assert.equal(
+    hasIndex(
+      NotificationModel,
+      { recipientId: 1, eventKey: 1 },
+      { unique: true, name: "unique_notification_event_per_recipient" },
+    ),
+    true,
+  );
 
   assert.equal(
     hasIndex(
@@ -111,6 +124,11 @@ test("collection request model defines required unique and lookup indexes", () =
 
 test("collection request schema validates statuses, snapshots, limits, and formats", () => {
   assert.equal(new CollectionRequestModel(makeValidRequestDocument()).validateSync(), undefined);
+  const defaults = new CollectionRequestModel(makeValidRequestDocument());
+  assert.equal(defaults.operatorId, null);
+  assert.deepEqual(defaults.assignmentHistory, []);
+  assert.equal(defaults.rejection, null);
+  assert.equal(defaults.collectionStartedAt, null);
 
   const invalidCases: Record<string, unknown>[] = [
     { requestNumber: "BAD-1" },
@@ -142,6 +160,34 @@ test("collection request schema validates statuses, snapshots, limits, and forma
           lineSubtotal: "0.105",
         },
       ],
+    },
+    {
+      assignmentHistory: [
+        {
+          action: "REMOVED",
+          changedBy: "admin-1",
+          createdAt: new Date(),
+        },
+      ],
+    },
+    {
+      assignmentHistory: [
+        {
+          action: "REASSIGNED",
+          previousOperatorId: "operator-1",
+          operatorId: "operator-2",
+          changedBy: "admin-1",
+          reason: "R".repeat(501),
+          createdAt: new Date(),
+        },
+      ],
+    },
+    {
+      rejection: {
+        reason: "R".repeat(501),
+        rejectedBy: "admin-1",
+        rejectedAt: new Date(),
+      },
     },
     {
       items: [
