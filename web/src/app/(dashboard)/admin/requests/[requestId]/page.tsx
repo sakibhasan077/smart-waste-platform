@@ -36,6 +36,7 @@ import {
 } from "../request-status-badge";
 import { RequestItemImage } from "./request-item-image";
 import { ApproveAssignOperator } from "./approve-assign-operator";
+import { RejectRequest } from "./reject-request";
 
 const loadCollectionRequest = async (
   requestId: string,
@@ -109,10 +110,16 @@ export default async function CollectionRequestDetailsPage({
       </header>
 
       {canApproveAndAssign ? (
-        <ApproveAssignOperator
-          requestId={request._id}
-          requestNumber={request.requestNumber}
-        />
+        <div className="grid gap-6 xl:grid-cols-2">
+          <ApproveAssignOperator
+            requestId={request._id}
+            requestNumber={request.requestNumber}
+          />
+          <RejectRequest
+            requestId={request._id}
+            requestNumber={request.requestNumber}
+          />
+        </div>
       ) : null}
 
       {assignedOperatorId || request.rejection || request.collectionStartedAt || assignmentHistory.length > 0 ? (

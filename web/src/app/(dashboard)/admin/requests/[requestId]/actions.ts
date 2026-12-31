@@ -35,12 +35,13 @@ const readErrorMessage = (
   payload: unknown,
   status: number,
   fallback: string,
+  forbiddenMessage = "You do not have permission to approve collection requests.",
 ): string => {
   if (status === 401) {
     return "Your session has expired. Please sign in again.";
   }
   if (status === 403) {
-    return "You do not have permission to approve collection requests.";
+    return forbiddenMessage;
   }
   if (isRecord(payload) && typeof payload.message === "string") {
     const message = payload.message.trim();
@@ -161,6 +162,124 @@ export async function approveAndAssignRequestAction(
       payload,
       status,
       "Unable to approve and assign this request. Please try again.",
+    ),
+  };
+}
+
+export type RejectRequestResult =
+  | { success: true; message: string }
+  | { success: false; message: string; code?: string; status?: number };
+
+export async function rejectCollectionRequestAction(
+  requestId: string,
+  reason: string,
+): Promise<RejectRequestResult> {
+  await requiredRole("admin");
+
+  const id = typeof requestId === "string" ? requestId.trim() : "";
+  const trimmedReason = typeof reason === "string" ? reason.trim() : "";
+
+  if (!id) {
+    return {
+      success: false,
+      message: "Request details are invalid. Please refresh and try again.",
+    };
+  }
+  if (!trimmedReason) {
+    return { success: false, message: "Rejection reason is required." };
+  }
+  if (trimmedReason.length > 500) {
+    return {
+      success: false,
+      message: "Rejection reason must be at most 500 characters.",
+    };
+  }
+
+  const token = await getToken();
+
+  let endpoint: string;
+  try {
+    endpoint = buildCollectionRequestApiUrl(
+      `/api/v1/admin/collection-requests/${encodeURIComponent(id)}/reject`,
+    );
+  } catch {
+    return {
+      success: false,
+      message: "Collection request service is unavailable. Please try again.",
+    };
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ reason: trimmedReason }),
+      cache: "no-store",
+    });
+  } catch {
+    return {
+      success: false,
+      message: "Unable to reach the collection request service. Please try again.",
+    };
+  }
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (response.ok && isCollectionRequestApiResponse(payload) && payload.success) {
+    revalidatePath("/admin/requests");
+    revalidatePath(`/admin/requests/${id}`);
+    return {
+      success: true,
+      message: payload.message || "Collection request rejected successfully.",
+    };
+  }
+
+  const apiError = readCollectionRequestApiError(payload);
+  const code = apiError.code;
+  const status = response.status;
+
+  if (status === 409) {
+    return {
+      success: false,
+      status,
+      code,
+      message:
+        apiError.message ||
+        "This request changed before it could be rejected. Refresh and review the latest state before trying again.",
+    };
+  }
+
+  if (status === 400 || status === 404) {
+    return {
+      success: false,
+      status,
+      code,
+      message:
+        apiError.message ||
+        (status === 404
+          ? "The collection request could not be found. Refresh and try again."
+          : "The rejection request was invalid. Refresh and try again."),
+    };
+  }
+
+  return {
+    success: false,
+    status,
+    code,
+    message: readErrorMessage(
+      payload,
+      status,
+      "Unable to reject this request. Please try again.",
+      "You do not have permission to reject collection requests.",
     ),
   };
 }
